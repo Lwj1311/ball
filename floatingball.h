@@ -69,6 +69,12 @@ private:
     void playRandomAnimation();
     void startAnimation(BallAnimation animation);
 
+    // Interactive feedback particles.
+    void spawnHearts(int count);
+    void spawnSparkles(int count);
+    void spawnDust(int count);
+    void spawnPetBurst();
+
     // Radial starfield menu.
     void closeRadial();
     void triggerAction(int index);
@@ -99,7 +105,26 @@ private:
     // Idle animations (walk / dance / play ball / roll).
     BallAnimation m_animation = BallAnimation::None;
     qint64 m_animationStart = 0;
+    double m_animDuration = 0.0;
     qint64 m_nextAnimationAt = 0;
+    double m_walkDir = 1.0;
+    bool m_walkMoving = false;
+    double m_walkCarry = 0.0;
+
+    // Idle life: blinking, gaze direction and drag / landing springs.
+    qint64 m_nextBlinkAt = 0;
+    qint64 m_blinkStart = -10000;
+    double m_lookX = 0.0;
+    double m_lookY = 0.0;
+    double m_lift = 0.0;
+    double m_dragVX = 0.0;
+    double m_dragVXTarget = 0.0;
+    double m_bounceY = 0.0;
+    double m_bounceVel = 0.0;
+    double m_squash = 0.0;
+    double m_squashVel = 0.0;
+    QPoint m_lastGlobalMouse;
+    QList<FxParticle> m_particles;
 
     QSize m_normalSize = QSize(108, 108);   // ball render size
     QSize m_windowSize = QSize(176, 176);   // idle window, extra room for ripples

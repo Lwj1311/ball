@@ -58,6 +58,7 @@ FloatingBall::FloatingBall(QWidget *parent)
 
     m_elapsed.start();
     m_nextAnimationAt = 3500;
+    m_nextBlinkAt = 2200;
     m_timer.setInterval(16);
     connect(&m_timer, &QTimer::timeout, this, &FloatingBall::animate);
     m_timer.start();
@@ -203,9 +204,10 @@ void FloatingBall::showAbout()
                        "<p>基于本机 <b>Qt 6.8.3 (MSVC 2022)</b> 开发。"
                        "漫画风图标与环绕星环均由 QPainter 代码实时绘制。</p>"
                        "<p><b>操作：</b><br>"
-                       "左键点击：展开功能星环<br>"
+                       "左键点击：摸摸小猫并展开功能星环<br>"
                        "点击星环小图标：执行对应功能<br>"
-                       "按住球体拖拽：移动，靠近边缘自动吸附<br>"
+                       "按住球体拖拽：移动，松手会弹一下并扬起灰尘<br>"
+                       "空闲时：小猫会自己散步、跳舞、玩球、打滚和眨眼<br>"
                        "鼠标滚轮：调整透明度<br>"
                        "右键：展开星环<br>"
                        "托盘图标：显示 / 隐藏、退出</p>"));
@@ -241,6 +243,40 @@ void FloatingBall::startAnimation(BallAnimation animation)
 {
     m_animation = animation;
     m_animationStart = m_elapsed.elapsed();
+    m_animDuration = IconFactory::animationDuration(animation);
+    m_walkMoving = false;
+    m_walkCarry = 0.0;
+
+    if (animation == BallAnimation::Walk) {
+        // Walk for real: move the window along the screen instead of waddling
+        // in place. Pick whichever side has more free space.
+        QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
+        if (!screen) {
+            screen = QGuiApplication::primaryScreen();
+        }
+        const QRect available = screen ? screen->availableGeometry()
+                                       : QRect(0, 0, 1920, 1080);
+        const QRect current = frameGeometry();
+        const int leftSpace = current.left() - available.left();
+        const int rightSpace = available.right() - current.right();
+        int dir = leftSpace >= rightSpace ? -1 : 1;
+        if ((dir < 0 && leftSpace < 24) || (dir > 0 && rightSpace < 24)) {
+            dir = -dir;
+        }
+        m_walkDir = double(dir);
+        const int space = dir < 0 ? leftSpace : rightSpace;
+        if (space < 24) {
+            // No room on the screen edge: just waddle in place.
+            m_walkMoving = false;
+            m_animDuration = 1.8;
+        } else {
+            const double speed = 55.0;    // px per second
+            const double want = 120.0 + QRandomGenerator::global()->bounded(110);
+            const double dist = qMin(want, double(space - 4));
+            m_walkMoving = true;
+            m_animDuration = qBound(1.6, dist / speed, 3.6);
+        }
+    }
 }
 
 void FloatingBall::playRandomAnimation()
@@ -257,6 +293,62 @@ void FloatingBall::playRandomAnimation()
         index = (index + 1) % 4;
     }
     startAnimation(kinds[index]);
+}
+
+void FloatingBall::spawnHearts(int count)
+{
+    for (int i = 0; i < count; ++i) {
+        FxParticle pt;
+        pt.kind = 0;
+        pt.color = QRandomGenerator::global()->bounded(3);
+        pt.x = -16.0 + 32.0 * QRandomGenerator::global()->generateDouble();
+        pt.y = 4.0 + 14.0 * QRandomGenerator::global()->generateDouble();
+        pt.vx = -12.0 + 24.0 * QRandomGenerator::global()->generateDouble();
+        pt.vy = -24.0 - 16.0 * QRandomGenerator::global()->generateDouble();
+        pt.life = 1.1 + 0.5 * QRandomGenerator::global()->generateDouble();
+        pt.size = 4.2 + 2.2 * QRandomGenerator::global()->generateDouble();
+        pt.rot = -15.0 + 30.0 * QRandomGenerator::global()->generateDouble();
+        m_particles.append(pt);
+    }
+}
+
+void FloatingBall::spawnSparkles(int count)
+{
+    for (int i = 0; i < count; ++i) {
+        FxParticle pt;
+        pt.kind = 1;
+        pt.color = QRandomGenerator::global()->bounded(5);
+        pt.x = -28.0 + 56.0 * QRandomGenerator::global()->generateDouble();
+        pt.y = -26.0 + 36.0 * QRandomGenerator::global()->generateDouble();
+        pt.vx = -16.0 + 32.0 * QRandomGenerator::global()->generateDouble();
+        pt.vy = -12.0 - 14.0 * QRandomGenerator::global()->generateDouble();
+        pt.life = 0.7 + 0.4 * QRandomGenerator::global()->generateDouble();
+        pt.size = 4.0 + 3.0 * QRandomGenerator::global()->generateDouble();
+        pt.rot = 6.28 * QRandomGenerator::global()->generateDouble();
+        m_particles.append(pt);
+    }
+}
+
+void FloatingBall::spawnDust(int count)
+{
+    for (int i = 0; i < count; ++i) {
+        FxParticle pt;
+        pt.kind = 3;
+        pt.x = -14.0 + 28.0 * QRandomGenerator::global()->generateDouble();
+        pt.y = 30.0 + 4.0 * QRandomGenerator::global()->generateDouble();
+        pt.vx = (pt.x < 0.0 ? -26.0 : 26.0)
+                * (0.6 + 0.8 * QRandomGenerator::global()->generateDouble());
+        pt.vy = -4.0 - 8.0 * QRandomGenerator::global()->generateDouble();
+        pt.life = 0.55 + 0.35 * QRandomGenerator::global()->generateDouble();
+        pt.size = 4.5 + 3.0 * QRandomGenerator::global()->generateDouble();
+        m_particles.append(pt);
+    }
+}
+
+void FloatingBall::spawnPetBurst()
+{
+    spawnHearts(4);
+    spawnSparkles(3);
 }
 
 void FloatingBall::addRipple()
@@ -316,6 +408,8 @@ void FloatingBall::openRadial()
     }
 
     m_animation = BallAnimation::None;
+    m_walkMoving = false;
+    m_walkCarry = 0.0;
     m_savedCenter = frameGeometry().center();
 
     // Keep the whole orbit on screen when the ball is near an edge.
@@ -364,6 +458,9 @@ void FloatingBall::closeRadial()
     move(m_savedCenter - QPoint(m_windowSize.width() / 2,
                                 m_windowSize.height() / 2));
     refreshActionRects();
+    // Give the cat a short breather before the next spontaneous performance.
+    m_nextAnimationAt = m_elapsed.elapsed() + 2500
+                        + QRandomGenerator::global()->bounded(3500);
 }
 
 void FloatingBall::refreshActionRects()
@@ -500,24 +597,118 @@ void FloatingBall::animate()
     const qreal delta = qBound(0.0, (now - m_lastTick) / 1000.0, 0.1);
     m_lastTick = now;
 
+    // A real walk nudges the whole window along the screen instead of waddling
+    // in place; stop at the screen edge.
+    if (m_animation == BallAnimation::Walk && m_walkMoving
+        && !m_radialOpen && !m_dragging) {
+        QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
+        if (!screen) {
+            screen = QGuiApplication::primaryScreen();
+        }
+        if (screen) {
+            const QRect available = screen->availableGeometry();
+            m_walkCarry += m_walkDir * 55.0 * delta;
+            const int step = int(m_walkCarry);
+            if (step != 0) {
+                m_walkCarry -= step;
+                QPoint next = pos();
+                next.setX(next.x() + step);
+                const int minX = available.left();
+                const int maxX = available.right() - width();
+                if (next.x() <= minX || next.x() >= maxX) {
+                    next.setX(qBound(minX, next.x(), maxX));
+                    move(next);
+                    m_animation = BallAnimation::None;
+                    m_walkMoving = false;
+                    saveState();
+                } else {
+                    move(next);
+                }
+            }
+        }
+    }
+
     // Idle animations: play one at random every few seconds; dragging or
     // opening the radial menu interrupts the current performance.
     if (m_animation != BallAnimation::None) {
         const double seconds = (now - m_animationStart) / 1000.0;
-        if (m_radialOpen || m_dragging
-            || seconds >= IconFactory::animationDuration(m_animation)) {
+        if (m_radialOpen || m_dragging || seconds >= m_animDuration) {
+            if (m_walkMoving) {
+                saveState();
+            }
             m_animation = BallAnimation::None;
+            m_walkMoving = false;
             if (m_nextAnimationAt <= now) {
                 m_nextAnimationAt =
-                    now + 5000 + QRandomGenerator::global()->bounded(5000);
+                    now + 3500 + QRandomGenerator::global()->bounded(4500);
             }
         }
     } else if (!m_radialOpen && !m_dragging && now >= m_nextAnimationAt) {
         playRandomAnimation();
     }
 
+    // Random blinking, sometimes followed by a quick double blink.
+    if (now >= m_nextBlinkAt && !m_radialOpen) {
+        m_blinkStart = now;
+        m_nextBlinkAt = now + 2300 + QRandomGenerator::global()->bounded(3600);
+        if (QRandomGenerator::global()->bounded(4) == 0) {
+            m_nextBlinkAt = now + 280;
+        }
+    }
+
     m_hover += (m_hoverTarget - m_hover) * 0.18;
     m_pressed += (m_pressedTarget - m_pressed) * 0.28;
+
+    // Smoothed gaze direction: towards the hovered badge or the cursor.
+    double lookTargetX = 0.0;
+    double lookTargetY = 0.0;
+    if (m_radialOpen && m_hoveredAction >= 0
+        && m_hoveredAction < m_actionRects.size()) {
+        const QPointF d = m_actionRects.at(m_hoveredAction).center()
+                          - QPointF(rect().center());
+        const qreal len = qSqrt(d.x() * d.x() + d.y() * d.y());
+        if (len > 1.0) {
+            const qreal gain = qMin(1.0, len / 70.0);
+            lookTargetX = d.x() / len * gain;
+            lookTargetY = d.y() / len * gain;
+        }
+    } else if (!m_radialOpen && m_hover > 0.05) {
+        const QPoint local = mapFromGlobal(QCursor::pos());
+        const QPointF d = QPointF(local) - QPointF(rect().center());
+        lookTargetX = qBound(-1.0, d.x() / 46.0, 1.0);
+        lookTargetY = qBound(-1.0, d.y() / 46.0, 1.0);
+    }
+    m_lookX += (lookTargetX - m_lookX) * 0.12;
+    m_lookY += (lookTargetY - m_lookY) * 0.12;
+
+    // Lift / drag velocity follows the mouse; decays when released.
+    const double liftTarget = (m_dragging && m_moved) ? 1.0
+                                                      : (m_dragging ? 0.35 : 0.0);
+    m_lift += (liftTarget - m_lift) * 0.20;
+    m_dragVX += (m_dragVXTarget - m_dragVX) * 0.25;
+    m_dragVXTarget *= 0.82;
+
+    // Springy bounce and squash so landings / clicks feel bouncy.
+    m_bounceVel += (-170.0 * m_bounceY - 11.0 * m_bounceVel) * delta;
+    m_bounceY += m_bounceVel * delta;
+    m_squashVel += (-200.0 * m_squash - 14.0 * m_squashVel) * delta;
+    m_squash += m_squashVel * delta;
+
+    // Update interactive particles.
+    for (int i = m_particles.size() - 1; i >= 0; --i) {
+        FxParticle &pt = m_particles[i];
+        pt.age += delta;
+        if (pt.age >= pt.life) {
+            m_particles.removeAt(i);
+            continue;
+        }
+        pt.x += pt.vx * delta;
+        pt.y += pt.vy * delta;
+        if (pt.kind == 3) {
+            pt.vx *= (1.0 - 2.2 * delta);
+            pt.vy *= (1.0 - 1.6 * delta);
+        }
+    }
 
     const double target = m_radialOpen ? 1.0 : 0.0;
     m_radialProgress += (target - m_radialProgress) * 0.22;
@@ -569,6 +760,24 @@ void FloatingBall::paintEvent(QPaintEvent *event)
         state.ripples.append((now - start) / 1000.0);
     }
 
+    state.idleTime = now / 1000.0;
+    state.walkDir = m_walkDir;
+    state.lookX = m_lookX;
+    state.lookY = m_lookY;
+    state.lift = m_lift;
+    state.dragVX = m_dragVX;
+    state.bounceY = m_bounceY;
+    state.squash = m_squash;
+    state.particles = m_particles;
+
+    const qint64 blinkDt = now - m_blinkStart;
+    if (blinkDt >= 0 && blinkDt <= 190) {
+        const double k = blinkDt / 190.0;
+        // Quick close then slightly slower open: reads as a natural blink.
+        state.blink = k < 0.42 ? k / 0.42 : (1.0 - k) / 0.58;
+        state.blink = qBound(0.0, state.blink, 1.0);
+    }
+
     QPainter painter(this);
     if (m_radialOpen || m_radialProgress > 0.01) {
         paintRadial(&painter);
@@ -593,10 +802,14 @@ void FloatingBall::mousePressEvent(QMouseEvent *event)
 
     if (event->button() == Qt::LeftButton) {
         m_animation = BallAnimation::None;
+        m_walkMoving = false;
+        m_walkCarry = 0.0;
         m_dragging = true;
         m_moved = false;
         m_pressGlobal = event->globalPosition().toPoint();
+        m_lastGlobalMouse = m_pressGlobal;
         m_dragOffset = m_pressGlobal - frameGeometry().topLeft();
+        m_dragVXTarget = 0.0;
         m_pressedTarget = 1.0;
         event->accept();
     }
@@ -619,6 +832,10 @@ void FloatingBall::mouseMoveEvent(QMouseEvent *event)
     }
 
     const QPoint global = event->globalPosition().toPoint();
+    const QPoint mouseDelta = global - m_lastGlobalMouse;
+    m_lastGlobalMouse = global;
+    const double targetVX = qBound(-1.0, mouseDelta.x() / 16.0, 1.0);
+    m_dragVXTarget += (targetVX - m_dragVXTarget) * 0.55;
     if ((global - m_pressGlobal).manhattanLength() > 6) {
         m_moved = true;
     }
@@ -663,10 +880,17 @@ void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
 
     m_dragging = false;
     m_pressedTarget = 0.0;
+    m_dragVXTarget = 0.0;
 
     if (!m_moved) {
+        // A little pat on the head: bouncy hop, hearts and sparkles.
+        m_bounceVel = -78.0;
+        spawnPetBurst();
         openRadial();
     } else {
+        // Landing: squash (the spring rebounds) and kick up some dust.
+        m_squash = 0.18;
+        spawnDust(6);
         snapToEdge();
     }
     saveState();
@@ -682,6 +906,7 @@ void FloatingBall::wheelEvent(QWheelEvent *event)
 {
     const double step = event->angleDelta().y() > 0 ? 0.05 : -0.05;
     setOpacityLevel(m_opacity + step);
+    spawnSparkles(1);
     event->accept();
 }
 
@@ -689,6 +914,11 @@ void FloatingBall::enterEvent(QEnterEvent *event)
 {
     Q_UNUSED(event);
     m_hoverTarget = 1.0;
+    // Friendly little hop and some sparkles when the pointer comes near.
+    if (!m_radialOpen && !m_dragging) {
+        m_bounceVel = -55.0;
+        spawnSparkles(3);
+    }
 }
 
 void FloatingBall::leaveEvent(QEvent *event)

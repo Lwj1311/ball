@@ -16,13 +16,41 @@ enum class BallAnimation
     Roll
 };
 
+// Lightweight particle used for interactive feedback (hearts, stars, notes, dust).
+struct FxParticle
+{
+    int kind = 0;              // 0 heart, 1 sparkle, 2 music note, 3 dust
+    int color = 0;             // palette index
+    double x = 0.0;            // offset from ball center, logical px
+    double y = 0.0;
+    double vx = 0.0;
+    double vy = 0.0;
+    double age = 0.0;
+    double life = 1.0;
+    double size = 1.0;
+    double rot = 0.0;
+};
+
 struct BallRenderState
 {
     double hover = 0.0;            // 0..1
     double pressed = 0.0;          // 0..1
     QList<double> ripples;         // ripple ages in seconds
+
     BallAnimation animation = BallAnimation::None;
     double animationTime = 0.0;    // seconds since the animation started
+    double walkDir = 1.0;          // +1 walking right, -1 walking left
+
+    double idleTime = 0.0;         // global seconds, drives breathing / sway
+    double blink = 0.0;            // 0 open .. 1 closed
+    double lookX = 0.0;            // -1..1 attention direction
+    double lookY = 0.0;
+    double lift = 0.0;             // 0..1 while being dragged / picked up
+    double dragVX = 0.0;           // -1..1 smoothed horizontal drag velocity
+    double bounceY = 0.0;          // extra vertical offset (spring bounce)
+    double squash = 0.0;           // + squash (flatten), - stretch
+
+    QList<FxParticle> particles;
 };
 
 class IconFactory

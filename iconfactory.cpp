@@ -15,14 +15,16 @@
 #include <QVector>
 #include <QtMath>
 
+#include <cmath>
+
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 
 // Durations (seconds) for the one-shot ball animations.
-constexpr double kWalkDuration = 3.6;
-constexpr double kDanceDuration = 4.0;
-constexpr double kPlayBallDuration = 4.0;
-constexpr double kRollDuration = 2.8;
+constexpr double kWalkDuration = 3.2;
+constexpr double kDanceDuration = 4.4;
+constexpr double kPlayBallDuration = 4.2;
+constexpr double kRollDuration = 2.6;
 const QColor ink(43, 43, 58);
 constexpr int kBadgeCount = 11;
 
@@ -116,53 +118,185 @@ void drawSparkle(QPainter *painter, qreal x, qreal y, qreal radius,
 }
 
 // Cute striped toy ball for the "play ball" animation.
-void drawToyBall(QPainter *painter, qreal x, qreal y, qreal radius)
+void drawToyBall(QPainter *painter, qreal x, qreal y, qreal radius,
+                 qreal rotationDeg, qreal shadowScale)
 {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
 
-    // Ground shadow.
+    // Ground shadow, softer and smaller while the ball is high in the air.
     painter->setPen(Qt::NoPen);
-    painter->setBrush(QColor(107, 62, 30, 46));
-    painter->drawEllipse(QPointF(x, 34.0), radius * 1.05, radius * 0.32);
+    painter->setBrush(QColor(107, 62, 30, qRound(44 * shadowScale)));
+    painter->drawEllipse(QPointF(x, 35.0), radius * 1.15 * shadowScale,
+                         radius * 0.34 * shadowScale);
 
-    // Body.
-    QRadialGradient grad(QPointF(x - radius * 0.35, y - radius * 0.4),
-                         radius * 1.7);
-    grad.setColorAt(0.0, QColor("#FFF3C4"));
-    grad.setColorAt(0.45, QColor("#FF9DBB"));
-    grad.setColorAt(1.0, QColor("#FF6F9C"));
-    painter->setBrush(grad);
-    painter->setPen(QPen(QColor("#6B3E1E"), 2.4));
-    painter->drawEllipse(QPointF(x, y), radius, radius);
+    painter->translate(x, y);
+    painter->rotate(rotationDeg);
 
-    // White stripes, clipped to the ball.
+    // Pastel beach-ball body: cream base with pink / blue / yellow wedges.
+    painter->setPen(Qt::NoPen);
+    const QRectF bounds(-radius, -radius, radius * 2.0, radius * 2.0);
     QPainterPath clip;
-    clip.addEllipse(QPointF(x, y), radius - 1.0, radius - 1.0);
+    clip.addEllipse(QPointF(0, 0), radius, radius);
+    painter->save();
     painter->setClipPath(clip);
-    painter->setPen(QPen(QColor(255, 255, 255, 220), radius * 0.30));
-    painter->drawArc(QRectF(x - radius * 1.25, y - radius * 0.95,
-                            radius * 2.5, radius * 1.9),
-                     205 * 16, 130 * 16);
-    painter->setPen(QPen(QColor(255, 255, 255, 200), radius * 0.22));
-    painter->drawArc(QRectF(x - radius * 0.7, y - radius * 1.4,
-                            radius * 1.4, radius * 2.8),
-                     20 * 16, 140 * 16);
-    painter->setClipping(false);
+    painter->setBrush(QColor("#FFF6DD"));
+    painter->drawEllipse(QPointF(0, 0), radius, radius);
+    painter->setBrush(QColor("#FF8FB5"));
+    painter->drawPie(bounds, 25 * 16, 55 * 16);
+    painter->setBrush(QColor("#8FD8FF"));
+    painter->drawPie(bounds, 145 * 16, 55 * 16);
+    painter->setBrush(QColor("#FFD54A"));
+    painter->drawPie(bounds, 265 * 16, 55 * 16);
+    painter->setBrush(QColor("#FFFDF6"));
+    painter->drawEllipse(QPointF(0, 0), radius * 0.30, radius * 0.30);
+    painter->restore();
 
-    // Highlight.
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(QColor(255, 255, 255, 210));
-    painter->drawEllipse(QPointF(x - radius * 0.38, y - radius * 0.42),
-                         radius * 0.22, radius * 0.15);
+    // Soft highlight.
+    painter->setBrush(QColor(255, 255, 255, 200));
+    painter->drawEllipse(QPointF(-radius * 0.36, -radius * 0.42),
+                         radius * 0.24, radius * 0.16);
 
-    painter->setPen(QPen(QColor("#6B3E1E"), 2.4));
+    // Outline on top so the wedges stay crisp.
+    painter->setPen(QPen(QColor("#6B3E1E"), 1.7, Qt::SolidLine, Qt::RoundCap));
     painter->setBrush(Qt::NoBrush);
-    painter->drawEllipse(QPointF(x, y), radius, radius);
+    painter->drawEllipse(QPointF(0, 0), radius, radius);
     painter->restore();
 }
 
-struct AnimationPose
+// Cute heart particle.
+void drawHeart(QPainter *painter, qreal x, qreal y, qreal s,
+               const QColor &color, qreal rotationDeg, int alpha)
+{
+    if (alpha <= 2 || s <= 0.2) {
+        return;
+    }
+    painter->save();
+    painter->translate(x, y);
+    painter->rotate(rotationDeg);
+    painter->setOpacity(alpha / 255.0);
+    QPainterPath path;
+    path.moveTo(0, s * 0.95);
+    path.cubicTo(-s * 1.7, -s * 0.1, -s * 0.85, -s * 1.25, 0, -s * 0.45);
+    path.cubicTo(s * 0.85, -s * 1.25, s * 1.7, -s * 0.1, 0, s * 0.95);
+    path.closeSubpath();
+    painter->setPen(QPen(QColor(120, 60, 40), qMax(1.1, s * 0.22),
+                         Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(color);
+    painter->drawPath(path);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(255, 255, 255, 190));
+    painter->drawEllipse(QPointF(-s * 0.35, -s * 0.42), s * 0.2, s * 0.14);
+    painter->restore();
+}
+
+// Cute eighth-note particle.
+void drawNote(QPainter *painter, qreal x, qreal y, qreal size,
+              const QColor &color, qreal rotationDeg, int alpha)
+{
+    if (alpha <= 2 || size <= 0.2) {
+        return;
+    }
+    painter->save();
+    painter->translate(x, y);
+    painter->rotate(rotationDeg);
+    painter->setOpacity(alpha / 255.0);
+
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(color);
+    painter->drawEllipse(QPointF(-size * 0.25, size * 0.6),
+                         size * 0.55, size * 0.42);
+    painter->setPen(QPen(color, qMax(1.2, size * 0.30), Qt::SolidLine, Qt::RoundCap));
+    painter->drawLine(QPointF(size * 0.22, size * 0.55),
+                      QPointF(size * 0.22, -size * 0.9));
+    QPainterPath flag;
+    flag.moveTo(size * 0.22, -size * 0.9);
+    flag.quadTo(size * 1.15, -size * 0.62, size * 0.78, -size * 0.02);
+    painter->setPen(QPen(color, qMax(1.4, size * 0.28), Qt::SolidLine, Qt::RoundCap));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(flag);
+    painter->restore();
+}
+
+// Eyelid overlay drawn in sprite-local coordinates to fake a natural blink.
+void drawBlink(QPainter *painter, qreal pixels, qreal blink)
+{
+    if (blink <= 0.01) {
+        return;
+    }
+    const qreal a = qBound(0.0, blink, 1.0);
+    auto sx = [pixels](qreal v) { return (v / 1024.0 - 0.5) * pixels; };
+    const qreal unit = pixels / 1024.0;
+
+    painter->save();
+    painter->setOpacity(a);
+
+    // Cover both eyes with fur colour, then draw cute closed eyelid curves.
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(254, 248, 237));
+    painter->drawEllipse(QPointF(sx(317), sx(475)), 67.0 * unit, 82.0 * unit);
+    painter->drawEllipse(QPointF(sx(535), sx(484)), 77.0 * unit, 88.0 * unit);
+
+    const QColor lash(92, 48, 30);
+    const qreal lashW = qMax(1.4, pixels * 0.021);
+    painter->setPen(QPen(lash, lashW, Qt::SolidLine, Qt::RoundCap));
+    painter->setBrush(Qt::NoBrush);
+    QPainterPath left;
+    left.moveTo(sx(287), sx(472));
+    left.quadTo(sx(318), sx(505), sx(349), sx(472));
+    QPainterPath right;
+    right.moveTo(sx(497), sx(482));
+    right.quadTo(sx(535), sx(517), sx(573), sx(482));
+    painter->drawPath(left);
+    painter->drawPath(right);
+
+    // Tiny outer lashes.
+    painter->setPen(QPen(lash, lashW * 0.7, Qt::SolidLine, Qt::RoundCap));
+    painter->drawLine(QPointF(sx(287), sx(472)), QPointF(sx(278), sx(460)));
+    painter->drawLine(QPointF(sx(573), sx(482)), QPointF(sx(583), sx(470)));
+    painter->restore();
+}
+
+qreal smoothStep(qreal x)
+{
+    x = qBound(0.0, x, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+}
+
+qreal easeInOutCubic(qreal x)
+{
+    x = qBound(0.0, x, 1.0);
+    return x < 0.5 ? 4.0 * x * x * x
+                   : 1.0 - qPow(-2.0 * x + 2.0, 3.0) / 2.0;
+}
+
+// Smooth 0 -> 1 -> 0 window so every action blends in and out of idle instead
+// of snapping.
+qreal windowEnv(qreal p, qreal inEnd, qreal outStart)
+{
+    if (p <= 0.0 || p >= 1.0) {
+        return 0.0;
+    }
+    const qreal inPart = smoothStep(p / inEnd);
+    const qreal outPart = p <= outStart
+                              ? 1.0
+                              : 1.0 - smoothStep((p - outStart) / (1.0 - outStart));
+    return inPart * outPart;
+}
+
+qreal animationSeconds(BallAnimation animation)
+{
+    switch (animation) {
+    case BallAnimation::Walk: return kWalkDuration;
+    case BallAnimation::Dance: return kDanceDuration;
+    case BallAnimation::PlayBall: return kPlayBallDuration;
+    case BallAnimation::Roll: return kRollDuration;
+    case BallAnimation::None:
+    default: return 1.0;
+    }
+}
+
+struct BallPose
 {
     qreal offsetX = 0.0;
     qreal offsetY = 0.0;
@@ -170,53 +304,97 @@ struct AnimationPose
     qreal scaleX = 1.0;
     qreal scaleY = 1.0;
     bool flipX = false;
+    qreal shadowScale = 1.0;
 };
 
-AnimationPose poseFor(BallAnimation animation, double t)
+BallPose poseFromState(const BallRenderState &state)
 {
-    AnimationPose pose;
-    switch (animation) {
+    BallPose pose;
+    const double now = state.idleTime;
+
+    // Always-on breathing and gentle sway so the idle cat never looks frozen.
+    const double breath = qSin(2.0 * kPi * now / 3.4);
+    pose.scaleY *= 1.0 + 0.012 * breath;
+    pose.scaleX *= 1.0 - 0.008 * breath;
+    pose.angle += 0.8 * qSin(2.0 * kPi * now / 5.3);
+
+    // Attention: lean slightly toward the cursor / hovered radial badge.
+    pose.angle += 5.0 * state.lookX;
+    pose.offsetX += 2.8 * state.lookX;
+    pose.offsetY += 1.4 * state.lookY;
+
+    // Being dragged: stretch upward and tilt with horizontal velocity.
+    if (state.lift > 0.001) {
+        pose.scaleY *= 1.0 + 0.07 * state.lift;
+        pose.scaleX *= 1.0 - 0.035 * state.lift;
+        pose.angle += 10.0 * state.dragVX * state.lift;
+        pose.offsetY += -2.0 * state.lift;
+    }
+
+    // Spring bounce / landing squash driven by FloatingBall.
+    pose.offsetY += state.bounceY;
+    pose.scaleY *= 1.0 - state.squash;
+    pose.scaleX *= 1.0 + 0.5 * state.squash;
+
+    const double dur = animationSeconds(state.animation);
+    const double t = state.animationTime;
+    const double p = qBound(0.0, t / dur, 1.0);
+
+    switch (state.animation) {
     case BallAnimation::Walk: {
-        // Waddle to the right, then waddle back to the left.
-        const double p = qBound(0.0, t / kWalkDuration, 1.0);
-        pose.offsetX = 26.0 * qSin(2.0 * kPi * p);
-        pose.flipX = qCos(2.0 * kPi * p) < 0.0;
-        const double step = qSin(2.0 * kPi * 3.0 * p);
-        pose.offsetY = -3.0 * qAbs(step);
-        pose.angle = 7.0 * step;
-        pose.scaleY = 1.0 + 0.03 * qAbs(step);
+        const double env = windowEnv(p, 0.08, 0.88);
+        const double cyc = t * 2.7;
+        const double step = qSin(2.0 * kPi * cyc);
+        pose.flipX = state.walkDir < 0.0;
+        pose.angle += env * 7.5 * step;
+        pose.offsetY += env * -4.0 * qAbs(step);
+        pose.scaleY *= 1.0 + env * 0.035 * qAbs(step);
         break;
     }
     case BallAnimation::Dance: {
-        const double beat = qSin(2.0 * kPi * 2.2 * t);
-        pose.offsetX = 7.0 * qSin(2.0 * kPi * 1.1 * t);
-        pose.offsetY = -5.0 * qAbs(qSin(2.0 * kPi * 2.2 * t));
-        pose.angle = 11.0 * qSin(2.0 * kPi * 1.1 * t);
-        pose.scaleX = 1.0 - 0.05 * beat;
-        pose.scaleY = 1.0 + 0.06 * beat;
+        const double env = windowEnv(p, 0.06, 0.84);
+        const double beat = t * 2.1;
+        const double side = qSin(kPi * beat);
+        const double hop = qAbs(qSin(kPi * beat));
+        pose.offsetX += env * 8.0 * side;
+        pose.offsetY += env * -6.5 * hop;
+        pose.angle += env * 10.0 * side;
+        pose.scaleY *= 1.0 + env * (0.07 * hop - 0.04 * (1.0 - hop));
+        pose.scaleX *= 1.0 - env * (0.05 * hop - 0.03 * (1.0 - hop));
         break;
     }
     case BallAnimation::PlayBall: {
-        const double swing = qSin(2.0 * kPi * 0.9 * t);
-        pose.offsetX = 10.0 + 4.0 * swing;
-        pose.offsetY = -4.0 * qAbs(qSin(2.0 * kPi * 1.8 * t));
-        pose.angle = 6.0 * swing;
-        pose.scaleY = 1.0 - 0.04 * qCos(2.0 * kPi * 2.0 * t);
+        const double env = windowEnv(p, 0.05, 0.88);
+        const double swing = qSin(2.0 * kPi * t / 1.7);
+        pose.offsetX += env * (9.0 + 5.0 * swing);
+        pose.offsetY += env * -4.0 * qAbs(swing);
+        pose.angle += env * 6.5 * swing;
+        pose.scaleY *= 1.0 + env * 0.035 * qSin(2.0 * kPi * t / 0.85 + 1.2);
         break;
     }
     case BallAnimation::Roll: {
-        const double p = qBound(0.0, t / kRollDuration, 1.0);
-        pose.angle = 720.0 * p;
-        pose.offsetX = 24.0 * qSin(2.0 * kPi * p);
-        pose.offsetY = -2.0 * qAbs(qSin(2.0 * kPi * 2.0 * p));
-        pose.scaleX = 0.97;
-        pose.scaleY = 1.03;
+        const double spin = qBound(0.0, (p - 0.10) / 0.78, 1.0);
+        const double env = windowEnv(p, 0.08, 0.86);
+        pose.angle += 720.0 * easeInOutCubic(spin);
+        pose.offsetX += env * 24.0 * qSin(2.0 * kPi * p);
+        const double antic = smoothStep(qBound(0.0, p / 0.09, 1.0))
+                             * (1.0 - smoothStep(qBound(0.0, (p - 0.05) / 0.07, 1.0)));
+        const double land = smoothStep(qBound(0.0, (p - 0.86) / 0.05, 1.0))
+                            * (1.0 - smoothStep(qBound(0.0, (p - 0.93) / 0.07, 1.0)));
+        const double sq = 0.14 * antic + 0.13 * land;
+        pose.scaleY *= 1.0 - sq;
+        pose.scaleX *= 1.0 + 0.55 * sq;
         break;
     }
     case BallAnimation::None:
     default:
         break;
     }
+
+    // Shadow shrinks / fades when the cat is lifted off the ground.
+    const qreal liftGap = qMax(0.0, -pose.offsetY);
+    pose.shadowScale = qBound(0.45, 1.0 - liftGap / 60.0, 1.0)
+                       * (1.0 - 0.45 * state.lift);
     return pose;
 }
 
@@ -308,54 +486,63 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
+    const BallPose pose = poseFromState(state);
     const int pixels = qMax(1, qRound(diameter));
-    const bool animated = state.animation != BallAnimation::None;
 
-    if (animated) {
-        // Supersampled (2x) sprite is rotated / scaled down by the painter,
-        // which keeps the animated frames noticeably crisper than rotating a
-        // display-sized bitmap.
-        const AnimationPose pose = poseFor(state.animation, state.animationTime);
-        const QPixmap art = scaledBall(pixels * 2);
-        if (art.isNull()) {
-            painter->setPen(QPen(ink, outline));
-            painter->setBrush(QColor("#FFD447"));
-            painter->drawEllipse(center, radius, radius);
-            return;
-        }
-
+    // Soft ground shadow keeps the cat anchored and sells the height changes.
+    if (pose.shadowScale > 0.2) {
         painter->save();
-        painter->translate(center.x() + pose.offsetX, center.y() + pose.offsetY);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(80, 45, 25, qRound(46 * pose.shadowScale)));
+        painter->drawEllipse(QPointF(center.x() + pose.offsetX * 0.5,
+                                     center.y() + 37.0),
+                             27.0 * pose.shadowScale, 6.5 * pose.shadowScale);
+        painter->restore();
+    }
+
+    const bool transformed = state.animation != BallAnimation::None
+        || state.lift > 0.002 || state.blink > 0.01
+        || qAbs(state.squash) > 0.002 || qAbs(state.bounceY) > 0.05
+        || qAbs(pose.angle) > 0.02 || qAbs(pose.offsetX) > 0.02
+        || qAbs(pose.offsetY) > 0.02
+        || qAbs(pose.scaleX - 1.0) > 0.0015 || qAbs(pose.scaleY - 1.0) > 0.0015
+        || pose.flipX;
+
+    const QPixmap art = scaledBall(transformed ? pixels * 2 : pixels);
+    if (art.isNull()) {
+        // Artwork missing: keep the widget visible instead of drawing nothing.
+        painter->setPen(QPen(ink, outline));
+        painter->setBrush(QColor("#FFD447"));
+        painter->drawEllipse(center, radius, radius);
+        return;
+    }
+
+    painter->save();
+    painter->translate(center.x() + pose.offsetX, center.y() + pose.offsetY);
+    if (transformed) {
+        // 2x supersampled sprite rotated / scaled down by the painter.
         painter->rotate(pose.angle);
         painter->scale((pose.flipX ? -1.0 : 1.0) * pose.scaleX, pose.scaleY);
         const QRectF local(-pixels / 2.0, -pixels / 2.0, pixels, pixels);
         painter->drawPixmap(local, art, QRectF(art.rect()));
-        painter->restore();
     } else {
-        // Draw the pre-scaled ball 1:1 (integer pixel size) instead of letting
-        // QPainter resample a large bitmap down on every frame.
-        const QPixmap art = scaledBall(pixels);
-        if (art.isNull()) {
-            // Artwork missing: keep the widget visible instead of drawing nothing.
-            painter->setPen(QPen(ink, outline));
-            painter->setBrush(QColor("#FFD447"));
-            painter->drawEllipse(center, radius, radius);
-            return;
-        }
-        const QRectF target(center.x() - pixels / 2.0, center.y() - pixels / 2.0,
-                            pixels, pixels);
-        painter->drawPixmap(target.topLeft(), art);
+        painter->drawPixmap(QPointF(-pixels / 2.0, -pixels / 2.0), art);
     }
+    drawBlink(painter, pixels, state.blink);
+    painter->restore();
 
-    // Decorative vector effects for the animations (crisp at any size).
+    // ---- Animation-specific vector effects (crisp at any size) ----
     const double t = state.animationTime;
     if (state.animation == BallAnimation::Dance) {
+        const double p = qBound(0.0, t / kDanceDuration, 1.0);
+        const double env = windowEnv(p, 0.08, 0.80);
+        painter->save();
+        painter->translate(center);
+        painter->setOpacity(env);
         static const QColor colors[5] = {
             QColor("#FFD54A"), QColor("#FF8FB5"), QColor("#8FD8FF"),
             QColor("#FFB86B"), QColor("#C4A8FF")
         };
-        painter->save();
-        painter->translate(center);
         for (int i = 0; i < 5; ++i) {
             const qreal angle = t * 2.0 + i * 2.0 * kPi / 5.0;
             const qreal dist = 43.0 + 4.0 * qSin(t * 4.0 + i * 1.7);
@@ -366,17 +553,30 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
             color.setAlpha(qBound(60, qRound(130 + 110 * qAbs(qSin(t * 3.0 + i))), 255));
             drawSparkle(painter, x, y, size, color, t * 1.5 + i);
         }
+        static const QColor noteColors[3] = {
+            QColor("#FF8FB5"), QColor("#8FD8FF"), QColor("#FFD54A")
+        };
+        for (int i = 0; i < 3; ++i) {
+            const double ph = std::fmod(t * 0.55 + i * 0.33, 1.0);
+            const qreal nx = (i == 0 ? -34.0 : (i == 1 ? 34.0 : -17.0))
+                             + 4.0 * qSin(ph * 6.0 + i);
+            const qreal ny = 24.0 - ph * 70.0;
+            const int alpha = qRound(235.0 * qSin(kPi * ph));
+            drawNote(painter, nx, ny, 6.0, noteColors[i],
+                     10.0 * qSin(ph * 6.0 + i), alpha);
+        }
         painter->restore();
     } else if (state.animation == BallAnimation::Roll) {
         const double p = qBound(0.0, t / kRollDuration, 1.0);
-        const int fade = qRound(170.0 * qSin(kPi * p));
+        const int fade = qRound(170.0 * windowEnv(p, 0.08, 0.86));
         painter->save();
         painter->translate(center);
         for (int i = 0; i < 3; ++i) {
             const qreal angle = t * 3.0 + i * 2.0 * kPi / 3.0;
             const qreal x = qCos(angle) * 46.0;
             const qreal y = qSin(angle) * 40.0;
-            QColor color = (i == 0) ? QColor("#FFD54A") : (i == 1 ? QColor("#FF9DBB") : QColor("#9ADCFF"));
+            QColor color = (i == 0) ? QColor("#FFD54A")
+                                    : (i == 1 ? QColor("#FF9DBB") : QColor("#9ADCFF"));
             color.setAlpha(qBound(0, fade, 255));
             drawSparkle(painter, x, y, 4.2, color, angle);
         }
@@ -384,24 +584,80 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
     } else if (state.animation == BallAnimation::PlayBall) {
         // A little toy ball bounces up and down beside the cat.
         const qreal ballX = 30.0 + 11.0 * qSin(2.0 * kPi * 0.8 * t);
-        const qreal ballY = 30.0 - 58.0 * qAbs(qSin(kPi * 2.0 * t));
+        const qreal ballY = 33.0 - 60.0 * qAbs(qSin(kPi * t / 0.85));
+        const qreal shadowScale = qBound(0.45, 1.0 - (33.0 - ballY) / 75.0, 1.0);
         painter->save();
         painter->translate(center);
-        drawToyBall(painter, ballX, ballY, 9.5);
+        drawToyBall(painter, ballX, ballY, 9.0, t * 210.0, shadowScale);
+        painter->restore();
+    }
+
+    // ---- Interactive particles (hearts, sparkles, notes, dust) ----
+    if (!state.particles.isEmpty()) {
+        static const QColor heartColors[3] = {
+            QColor("#FF8FB5"), QColor("#FF6F9C"), QColor("#FFA6C4")
+        };
+        static const QColor sparkleColors[5] = {
+            QColor("#FFD54A"), QColor("#FF8FB5"), QColor("#8FD8FF"),
+            QColor("#FFB86B"), QColor("#C4A8FF")
+        };
+        static const QColor noteColors[3] = {
+            QColor("#FF8FB5"), QColor("#7FCBFF"), QColor("#FFC93C")
+        };
+        painter->save();
+        painter->translate(center);
+        for (const FxParticle &pt : state.particles) {
+            if (pt.age < 0.0 || pt.life <= 0.0 || pt.age >= pt.life) {
+                continue;
+            }
+            const qreal k = pt.age / pt.life;
+            switch (pt.kind) {
+            case 0: {
+                const int alpha = qRound(255.0 * (1.0 - k * k));
+                drawHeart(painter, pt.x, pt.y, pt.size, heartColors[pt.color % 3],
+                          pt.rot + 14.0 * qSin(pt.age * 4.0 + pt.color), alpha);
+                break;
+            }
+            case 1: {
+                const int alpha = qRound(255.0 * qSin(kPi * k));
+                const qreal radius = pt.size * (0.65 + 0.5 * qSin(kPi * k));
+                QColor color = sparkleColors[pt.color % 5];
+                color.setAlpha(qBound(0, alpha, 255));
+                drawSparkle(painter, pt.x, pt.y, radius, color,
+                            pt.rot + pt.age * 2.2);
+                break;
+            }
+            case 2: {
+                const int alpha = qRound(240.0 * (1.0 - k));
+                drawNote(painter, pt.x + 4.0 * qSin(pt.age * 4.0 + pt.rot), pt.y,
+                         pt.size, noteColors[pt.color % 3],
+                         10.0 * qSin(pt.age * 4.0 + pt.rot), alpha);
+                break;
+            }
+            case 3: {
+                const int alpha = qRound(150.0 * (1.0 - k));
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(QColor(176, 148, 124, alpha));
+                const qreal r = pt.size * (0.6 + k * 0.9);
+                painter->drawEllipse(QPointF(pt.x - r * 0.8, pt.y + r * 0.15),
+                                     r * 0.55, r * 0.42);
+                painter->drawEllipse(QPointF(pt.x, pt.y - r * 0.1),
+                                     r * 0.75, r * 0.55);
+                painter->drawEllipse(QPointF(pt.x + r * 0.85, pt.y + r * 0.15),
+                                     r * 0.5, r * 0.4);
+                break;
+            }
+            default:
+                break;
+            }
+        }
         painter->restore();
     }
 }
 
 double IconFactory::animationDuration(BallAnimation animation)
 {
-    switch (animation) {
-    case BallAnimation::Walk: return kWalkDuration;
-    case BallAnimation::Dance: return kDanceDuration;
-    case BallAnimation::PlayBall: return kPlayBallDuration;
-    case BallAnimation::Roll: return kRollDuration;
-    case BallAnimation::None:
-    default: return 0.0;
-    }
+    return animationSeconds(animation);
 }
 
 void IconFactory::drawBadge(QPainter *painter, int index, const QRectF &target)
