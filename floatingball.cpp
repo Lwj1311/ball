@@ -16,6 +16,7 @@
 #include <QPen>
 #include <QProcess>
 #include <QPropertyAnimation>
+#include <QRandomGenerator>
 #include <QScreen>
 #include <QWheelEvent>
 
@@ -56,6 +57,7 @@ FloatingBall::FloatingBall(QWidget *parent)
     buildTray();
 
     m_elapsed.start();
+    m_nextAnimationAt = 3500;
     m_timer.setInterval(16);
     connect(&m_timer, &QTimer::timeout, this, &FloatingBall::animate);
     m_timer.start();
@@ -103,6 +105,8 @@ void FloatingBall::buildTray()
     QMenu *trayMenu = new QMenu();
     QAction *toggle = trayMenu->addAction(QStringLiteral("显示 / 隐藏悬浮球"));
     connect(toggle, &QAction::triggered, this, &FloatingBall::toggleVisibleFromTray);
+    QAction *perform = trayMenu->addAction(QStringLiteral("让小猫表演"));
+    connect(perform, &QAction::triggered, this, &FloatingBall::playRandomAnimation);
     trayMenu->addSeparator();
     QAction *quit = trayMenu->addAction(QStringLiteral("退出"));
     connect(quit, &QAction::triggered, this, &FloatingBall::quitApp);
@@ -233,6 +237,28 @@ void FloatingBall::toggleVisibleFromTray()
     }
 }
 
+void FloatingBall::startAnimation(BallAnimation animation)
+{
+    m_animation = animation;
+    m_animationStart = m_elapsed.elapsed();
+}
+
+void FloatingBall::playRandomAnimation()
+{
+    if (m_dragging || m_radialOpen) {
+        return;
+    }
+    const BallAnimation kinds[] = {
+        BallAnimation::Walk, BallAnimation::Dance,
+        BallAnimation::PlayBall, BallAnimation::Roll
+    };
+    int index = QRandomGenerator::global()->bounded(4);
+    if (kinds[index] == m_animation) {
+        index = (index + 1) % 4;
+    }
+    startAnimation(kinds[index]);
+}
+
 void FloatingBall::addRipple()
 {
     m_ripples.append(m_elapsed.elapsed());
@@ -289,6 +315,7 @@ void FloatingBall::openRadial()
         return;
     }
 
+    m_animation = BallAnimation::None;
     m_savedCenter = frameGeometry().center();
 
     // Keep the whole orbit on screen when the ball is near an edge.
@@ -473,6 +500,22 @@ void FloatingBall::animate()
     const qreal delta = qBound(0.0, (now - m_lastTick) / 1000.0, 0.1);
     m_lastTick = now;
 
+    // Idle animations: play one at random every few seconds; dragging or
+    // opening the radial menu interrupts the current performance.
+    if (m_animation != BallAnimation::None) {
+        const double seconds = (now - m_animationStart) / 1000.0;
+        if (m_radialOpen || m_dragging
+            || seconds >= IconFactory::animationDuration(m_animation)) {
+            m_animation = BallAnimation::None;
+            if (m_nextAnimationAt <= now) {
+                m_nextAnimationAt =
+                    now + 5000 + QRandomGenerator::global()->bounded(5000);
+            }
+        }
+    } else if (!m_radialOpen && !m_dragging && now >= m_nextAnimationAt) {
+        playRandomAnimation();
+    }
+
     m_hover += (m_hoverTarget - m_hover) * 0.18;
     m_pressed += (m_pressedTarget - m_pressed) * 0.28;
 
@@ -518,6 +561,10 @@ void FloatingBall::paintEvent(QPaintEvent *event)
     state.hover = m_hover;
     state.pressed = m_pressed;
     const qint64 now = m_elapsed.elapsed();
+    state.animation = m_animation;
+    if (m_animation != BallAnimation::None) {
+        state.animationTime = (now - m_animationStart) / 1000.0;
+    }
     for (qint64 start : m_ripples) {
         state.ripples.append((now - start) / 1000.0);
     }
@@ -545,6 +592,7 @@ void FloatingBall::mousePressEvent(QMouseEvent *event)
     }
 
     if (event->button() == Qt::LeftButton) {
+        m_animation = BallAnimation::None;
         m_dragging = true;
         m_moved = false;
         m_pressGlobal = event->globalPosition().toPoint();

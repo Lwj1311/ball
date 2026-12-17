@@ -1,5 +1,7 @@
 #pragma once
 
+#include "iconfactory.h"
+
 #include <QElapsedTimer>
 #include <QList>
 #include <QMenu>
@@ -64,6 +66,8 @@ private:
     void applyAlwaysOnTop();
     void addRipple();
     void snapToEdge();
+    void playRandomAnimation();
+    void startAnimation(BallAnimation animation);
 
     // Radial starfield menu.
     void closeRadial();
@@ -91,6 +95,11 @@ private:
     bool m_alwaysOnTop = true;
 
     QList<qint64> m_ripples;
+
+    // Idle animations (walk / dance / play ball / roll).
+    BallAnimation m_animation = BallAnimation::None;
+    qint64 m_animationStart = 0;
+    qint64 m_nextAnimationAt = 0;
 
     QSize m_normalSize = QSize(108, 108);   // ball render size
     QSize m_windowSize = QSize(176, 176);   // idle window, extra room for ripples
