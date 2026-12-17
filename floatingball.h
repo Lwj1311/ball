@@ -1,0 +1,108 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QList>
+#include <QMenu>
+#include <QPoint>
+#include <QRectF>
+#include <QSettings>
+#include <QSystemTrayIcon>
+#include <QTimer>
+#include <QVector>
+#include <QWidget>
+
+class QAction;
+class QEnterEvent;
+class QMouseEvent;
+class QWheelEvent;
+class QContextMenuEvent;
+class QPaintEvent;
+class QEvent;
+class QPainter;
+
+class FloatingBall : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit FloatingBall(QWidget *parent = nullptr);
+    ~FloatingBall() override;
+
+    // Used by the preview export mode to show the radial starfield menu.
+    void openRadial();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+
+private slots:
+    void animate();
+    void openExplorer();
+    void openNotepad();
+    void openCalculator();
+    void openTaskManager();
+    void showDesktop();
+    void lockScreen();
+    void toggleAlwaysOnTop(bool enabled);
+    void setOpacityLevel(double value);
+    void resetPosition();
+    void showAbout();
+    void quitApp();
+    void trayActivated(QSystemTrayIcon::ActivationReason reason);
+    void toggleVisibleFromTray();
+
+private:
+    void buildTray();
+    void loadState();
+    void saveState();
+    void applyAlwaysOnTop();
+    void addRipple();
+    void snapToEdge();
+
+    // Radial starfield menu.
+    void closeRadial();
+    void triggerAction(int index);
+    QColor actionColor(int index) const;
+    int actionAt(const QPointF &pos) const;
+    void refreshActionRects();
+    void paintRadial(QPainter *painter);
+    void drawActionGlyph(QPainter *painter, int index,
+                         const QPointF &pos, qreal radius) const;
+
+    QSystemTrayIcon *m_tray = nullptr;
+
+    QSettings m_settings;
+    QTimer m_timer;
+    QElapsedTimer m_elapsed;
+
+    QPoint m_dragOffset;
+    QPoint m_pressGlobal;
+    bool m_dragging = false;
+    bool m_moved = false;
+
+    double m_hover = 0.0;
+    double m_hoverTarget = 0.0;
+    double m_pressed = 0.0;
+    double m_pressedTarget = 0.0;
+    double m_opacity = 0.94;
+    bool m_alwaysOnTop = true;
+
+    QList<qint64> m_ripples;
+
+    QSize m_normalSize = QSize(108, 108);
+    QSize m_expandedSize = QSize(280, 280);
+    QPoint m_savedCenter;
+    QPoint m_lastMousePos;
+    bool m_bounceEnabled = true;
+    bool m_radialOpen = false;
+    qreal m_radialProgress = 0.0;
+    int m_hoveredAction = -1;
+    int m_pressedAction = -1;
+    QVector<QRectF> m_actionRects;
+};

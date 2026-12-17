@@ -1,0 +1,17 @@
+# Build and deployment output
+/build/
+/deploy/
+
+# Local WorkBuddy / tool data
+/.workbuddy/
+*.miora
+
+# Qt Creator / CMake user files
+*.user
+*.user.*
+CMakeUserPresets.json
+.qmake.stash
+
+# Temporary / log files
+*.log
+*.tmp
