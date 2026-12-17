@@ -1,10 +1,11 @@
-#include "floatingball.h"
+﻿#include "floatingball.h"
 
 #include "iconfactory.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QEnterEvent>
 #include <QGuiApplication>
 #include <QMenu>
@@ -27,16 +28,12 @@
 
 namespace {
 constexpr double PI = 3.14159265358979323846;
-constexpr int kActionCount = 12;
+constexpr int kActionCount = 11;
+// The window is wider than the ball so click ripples are not clipped; the
+// inset keeps the ball itself the same distance from the screen edge.
+constexpr int kEdgeInset = 14;
 
 const QColor ink(43, 43, 58);
-
-const QColor kActionColors[kActionCount] = {
-    QColor("#FFD447"), QColor("#9AD9FF"), QColor("#B9E98B"),
-    QColor("#FF9E9E"), QColor("#C7B3FF"), QColor("#FFC38B"),
-    QColor("#8FE3D0"), QColor("#DEDEEA"), QColor("#FFB3D1"),
-    QColor("#B8D8FF"), QColor("#FF8A80"), QColor("#A0E8FF")
-};
 }
 
 FloatingBall::FloatingBall(QWidget *parent)
@@ -47,7 +44,7 @@ FloatingBall::FloatingBall(QWidget *parent)
 {
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
-    setFixedSize(m_normalSize);
+    setFixedSize(m_windowSize);
     setMouseTracking(true);
     setWindowIcon(IconFactory::makeIcon(64));
 
@@ -70,28 +67,21 @@ FloatingBall::~FloatingBall()
     saveState();
 }
 
-QColor FloatingBall::actionColor(int index) const
-{
-    if (index < 0 || index >= kActionCount) {
-        return QColor(Qt::white);
-    }
-    return kActionColors[index];
-}
-
 void FloatingBall::loadState()
 {
     m_opacity = m_settings.value(QStringLiteral("general/opacity"), 0.94).toDouble();
     m_alwaysOnTop = m_settings.value("general/alwaysOnTop", true).toBool();
-    m_bounceEnabled = m_settings.value("general/bounce", true).toBool();
     m_opacity = qBound(0.30, m_opacity, 1.0);
 
     const QByteArray geometry = m_settings.value("geometry").toByteArray();
     if (!geometry.isEmpty() && restoreGeometry(geometry)) {
+        // Never inherit the expanded radial size as the idle window size.
+        setFixedSize(m_windowSize);
         return;
     }
 
     const QRect available = QGuiApplication::primaryScreen()->availableGeometry();
-    move(available.right() - width() - 48, available.top() + 110);
+    move(available.right() - width() - kEdgeInset, available.top() + 110);
 }
 
 void FloatingBall::saveState()
@@ -99,7 +89,6 @@ void FloatingBall::saveState()
     m_settings.setValue("geometry", saveGeometry());
     m_settings.setValue("general/opacity", m_opacity);
     m_settings.setValue("general/alwaysOnTop", m_alwaysOnTop);
-    m_settings.setValue("general/bounce", m_bounceEnabled);
     m_settings.sync();
 }
 
@@ -195,7 +184,7 @@ void FloatingBall::resetPosition()
     animation->setDuration(320);
     animation->setEasingCurve(QEasingCurve::OutBack);
     animation->setStartValue(pos());
-    animation->setEndValue(QPoint(available.right() - width() - 48,
+    animation->setEndValue(QPoint(available.right() - width() - kEdgeInset,
                                   available.top() + 110));
     animation->start(QAbstractAnimation::DeleteWhenStopped);
     addRipple();
@@ -212,7 +201,6 @@ void FloatingBall::showAbout()
                        "<p><b>操作：</b><br>"
                        "左键点击：展开功能星环<br>"
                        "点击星环小图标：执行对应功能<br>"
-                       "星环中的上下浮动图标：开关悬浮球上下浮动<br>"
                        "按住球体拖拽：移动，靠近边缘自动吸附<br>"
                        "鼠标滚轮：调整透明度<br>"
                        "右键：展开星环<br>"
@@ -311,8 +299,10 @@ void FloatingBall::openRadial()
     QPoint safeCenter = m_savedCenter;
     if (screen) {
         const QRect available = screen->availableGeometry();
-        const int marginX = qMin(130, available.width() / 3);
-        const int marginY = qMin(130, available.height() / 3);
+        const int marginX = qMin(m_expandedSize.width() / 2,
+                                 available.width() / 3);
+        const int marginY = qMin(m_expandedSize.height() / 2,
+                                 available.height() / 3);
         safeCenter.setX(qBound(available.left() + marginX,
                                safeCenter.x(), available.right() - marginX));
         safeCenter.setY(qBound(available.top() + marginY,
@@ -327,6 +317,7 @@ void FloatingBall::openRadial()
     m_hoveredAction = -1;
     m_pressedAction = -1;
     m_radialProgress = 0.0;
+    m_spin = 0.0;
     refreshActionRects();
     addRipple();
 }
@@ -342,9 +333,9 @@ void FloatingBall::closeRadial()
     m_hoveredAction = -1;
     m_pressedAction = -1;
 
-    setFixedSize(m_normalSize);
-    move(m_savedCenter - QPoint(m_normalSize.width() / 2,
-                                m_normalSize.height() / 2));
+    setFixedSize(m_windowSize);
+    move(m_savedCenter - QPoint(m_windowSize.width() / 2,
+                                m_windowSize.height() / 2));
     refreshActionRects();
 }
 
@@ -354,10 +345,9 @@ void FloatingBall::refreshActionRects()
     const QPointF center = rect().center();
     const qreal orbit = qMin(rect().width(), rect().height()) * 0.32
                         * qMax(m_radialProgress, 0.001);
-    const double spin = m_elapsed.elapsed() / 1000.0 * 0.22;
 
     for (int i = 0; i < kActionCount; ++i) {
-        const qreal angle = -PI / 2.0 + spin + i * 2.0 * PI / kActionCount;
+        const qreal angle = -PI / 2.0 + m_spin + i * 2.0 * PI / kActionCount;
         const QPointF pos(center.x() + qCos(angle) * orbit,
                           center.y() + qSin(angle) * orbit);
         m_actionRects[i] = QRectF(pos.x() - 22.0, pos.y() - 22.0, 44.0, 44.0);
@@ -405,11 +395,6 @@ void FloatingBall::triggerAction(int index)
     case 8:  resetPosition(); break;
     case 9:  showAbout(); break;
     case 10: quitApp(); break;
-    case 11:
-        m_bounceEnabled = !m_bounceEnabled;
-        m_settings.setValue("general/bounce", m_bounceEnabled);
-        addRipple();
-        break;
     default: break;
     }
 }
@@ -423,6 +408,9 @@ void FloatingBall::paintRadial(QPainter *painter)
     const QPointF center = rect().center();
     const qreal orbit = qMin(rect().width(), rect().height()) * 0.32;
     const double phase = m_elapsed.elapsed() / 1000.0;
+
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     // Faint dashed orbit.
     painter->save();
@@ -462,15 +450,12 @@ void FloatingBall::paintRadial(QPainter *painter)
             painter->drawEllipse(pos, badgeRadius + 4.0, badgeRadius + 4.0);
         }
 
-        painter->setPen(QPen(ink, qMax(1.4, 2.0 * scale),
-                             Qt::SolidLine, Qt::RoundCap));
-        painter->setBrush(actionColor(i));
-        painter->drawEllipse(pos, badgeRadius, badgeRadius);
-
-        drawActionGlyph(painter, i, pos, badgeRadius * 0.62);
+        IconFactory::drawBadge(painter, i,
+                               QRectF(pos.x() - badgeRadius, pos.y() - badgeRadius,
+                                      badgeRadius * 2.0, badgeRadius * 2.0));
 
         // Small green dot marks the enabled "always on top" action.
-        if ((i == 6 && m_alwaysOnTop) || (i == 11 && m_bounceEnabled)) {
+        if (i == 6 && m_alwaysOnTop) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(QColor("#4CAF50"));
             painter->drawEllipse(QPointF(pos.x() + badgeRadius * 0.62,
@@ -480,134 +465,14 @@ void FloatingBall::paintRadial(QPainter *painter)
     }
 }
 
-void FloatingBall::drawActionGlyph(QPainter *painter, int index,
-                                   const QPointF &pos, qreal r) const
-{
-    painter->save();
-    painter->translate(pos.x(), pos.y());
-    painter->setPen(QPen(ink, qMax(1.0, r * 0.16),
-                         Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter->setBrush(Qt::NoBrush);
-
-    switch (index) {
-    case 0: { // folder
-        QPainterPath path;
-        path.moveTo(-r * 0.85, -r * 0.45);
-        path.lineTo(-r * 0.25, -r * 0.45);
-        path.lineTo(-r * 0.05, -r * 0.20);
-        path.lineTo(r * 0.85, -r * 0.20);
-        path.lineTo(r * 0.85, r * 0.70);
-        path.lineTo(-r * 0.85, r * 0.70);
-        path.closeSubpath();
-        painter->drawPath(path);
-        break;
-    }
-    case 1: { // notepad
-        painter->drawRect(QRectF(-r * 0.55, -r * 0.80, r * 1.10, r * 1.60));
-        painter->drawLine(QPointF(-r * 0.30, -r * 0.35), QPointF(r * 0.35, -r * 0.35));
-        painter->drawLine(QPointF(-r * 0.30, r * 0.02), QPointF(r * 0.35, r * 0.02));
-        painter->drawLine(QPointF(-r * 0.30, r * 0.39), QPointF(r * 0.10, r * 0.39));
-        break;
-    }
-    case 2: { // calculator
-        painter->drawRoundedRect(QRectF(-r * 0.55, -r * 0.78, r * 1.10, r * 1.56),
-                                 r * 0.12, r * 0.12);
-        painter->drawLine(QPointF(-r * 0.55, -r * 0.25), QPointF(r * 0.55, -r * 0.25));
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(ink);
-        for (int row = 0; row < 2; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                painter->drawEllipse(QPointF(-r * 0.33 + col * r * 0.33,
-                                             r * 0.08 + row * r * 0.36),
-                                     r * 0.07, r * 0.07);
-            }
-        }
-        break;
-    }
-    case 3: { // task manager
-        painter->drawRect(QRectF(-r * 0.78, -r * 0.68, r * 1.56, r * 1.36));
-        painter->drawLine(QPointF(-r * 0.45, -r * 0.32),
-                          QPointF(r * 0.10, -r * 0.32));
-        painter->drawLine(QPointF(-r * 0.45, r * 0.05),
-                          QPointF(r * 0.30, r * 0.05));
-        painter->drawLine(QPointF(-r * 0.45, r * 0.42),
-                          QPointF(r * 0.48, r * 0.42));
-        break;
-    }
-    case 4: { // monitor
-        painter->drawRect(QRectF(-r * 0.80, -r * 0.65, r * 1.60, r * 1.05));
-        painter->drawLine(QPointF(0, r * 0.40), QPointF(0, r * 0.70));
-        painter->drawLine(QPointF(-r * 0.45, r * 0.70), QPointF(r * 0.45, r * 0.70));
-        break;
-    }
-    case 5: { // padlock
-        painter->drawArc(QRectF(-r * 0.45, -r * 0.58, r * 0.90, r * 0.72),
-                         180 * 16, -180 * 16);
-        painter->drawRect(QRectF(-r * 0.60, -r * 0.10, r * 1.20, r * 0.90));
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(ink);
-        painter->drawEllipse(QPointF(0, r * 0.28), r * 0.10, r * 0.10);
-        break;
-    }
-    case 6: { // pin
-        painter->drawLine(QPointF(-r * 0.58, r * 0.58), QPointF(r * 0.38, -r * 0.38));
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(ink);
-        painter->drawEllipse(QPointF(r * 0.45, -r * 0.45), r * 0.18, r * 0.18);
-        break;
-    }
-    case 7: { // opacity: half-filled circle
-        painter->drawEllipse(QPointF(0, 0), r * 0.70, r * 0.70);
-        painter->save();
-        painter->setClipRect(QRectF(-r, -r, r * 2, r));
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(ink);
-        painter->drawEllipse(QPointF(0, 0), r * 0.70, r * 0.70);
-        painter->restore();
-        break;
-    }
-    case 8: { // arrow to top-right corner
-        painter->drawLine(QPointF(-r * 0.60, r * 0.60), QPointF(r * 0.52, -r * 0.52));
-        painter->drawLine(QPointF(r * 0.05, -r * 0.58), QPointF(r * 0.58, -r * 0.58));
-        painter->drawLine(QPointF(r * 0.58, -r * 0.58), QPointF(r * 0.58, -r * 0.05));
-        break;
-    }
-    case 9: { // info
-        painter->drawEllipse(QPointF(0, 0), r * 0.70, r * 0.70);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(ink);
-        painter->drawEllipse(QPointF(0, -r * 0.36), r * 0.09, r * 0.09);
-        painter->setPen(QPen(ink, qMax(1.0, r * 0.16), Qt::SolidLine, Qt::RoundCap));
-        painter->setBrush(Qt::NoBrush);
-        painter->drawLine(QPointF(0, -r * 0.15), QPointF(0, r * 0.50));
-        break;
-    }
-    case 10: { // power
-        painter->drawArc(QRectF(-r * 0.62, -r * 0.62, r * 1.24, r * 1.24),
-                         45 * 16, 270 * 16);
-        painter->drawLine(QPointF(0, -r * 0.78), QPointF(0, -r * 0.05));
-        break;
-    }
-    case 11: { // up/down floating toggle
-        painter->drawLine(QPointF(0, -r * 0.75), QPointF(0, r * 0.75));
-        painter->drawLine(QPointF(-r * 0.34, -r * 0.42), QPointF(0, -r * 0.75));
-        painter->drawLine(QPointF(r * 0.34, -r * 0.42), QPointF(0, -r * 0.75));
-        painter->drawLine(QPointF(-r * 0.34, r * 0.42), QPointF(0, r * 0.75));
-        painter->drawLine(QPointF(r * 0.34, r * 0.42), QPointF(0, r * 0.75));
-        break;
-    }
-    default:
-        break;
-    }
-
-    painter->restore();
-}
-
 // ---------- Events ----------
 
 void FloatingBall::animate()
 {
     const qint64 now = m_elapsed.elapsed();
+    const qreal delta = qBound(0.0, (now - m_lastTick) / 1000.0, 0.1);
+    m_lastTick = now;
+
     m_hover += (m_hoverTarget - m_hover) * 0.18;
     m_pressed += (m_pressedTarget - m_pressed) * 0.28;
 
@@ -615,9 +480,25 @@ void FloatingBall::animate()
     m_radialProgress += (target - m_radialProgress) * 0.22;
 
     if (m_radialOpen) {
-        const int index = actionAt(m_lastMousePos);
-        if (index != m_hoveredAction) {
-            m_hoveredAction = index;
+        // The area around the orbit is transparent, so Windows sends the mouse
+        // to whatever sits underneath and no move/leave events reach the ball.
+        // Track the global cursor instead of closing on leave, otherwise the
+        // ring disappears as soon as the pointer leaves the ball to pick a badge.
+        const QPoint cursor = mapFromGlobal(QCursor::pos());
+        m_hoveredAction = actionAt(cursor);
+
+        // Badges orbit by themselves, but freeze while one of them is hovered
+        // so the pointer can actually land on the icon it is aiming at.
+        if (m_hoveredAction < 0) {
+            m_spin += delta * 0.22;
+        }
+
+        const QPointF offset = QPointF(cursor) - QPointF(rect().center());
+        const qreal distance = qSqrt(offset.x() * offset.x() + offset.y() * offset.y());
+        // A generous radius: the window may have been nudged to stay on screen
+        // right after opening, which briefly puts the pointer away from center.
+        if (distance > qMin(rect().width(), rect().height()) * 0.72) {
+            closeRadial();
         }
     }
 
@@ -634,10 +515,8 @@ void FloatingBall::paintEvent(QPaintEvent *event)
     Q_UNUSED(event);
 
     BallRenderState state;
-    state.phase = m_elapsed.elapsed() / 1000.0;
     state.hover = m_hover;
     state.pressed = m_pressed;
-    state.bounce = m_bounceEnabled;
     const qint64 now = m_elapsed.elapsed();
     for (qint64 start : m_ripples) {
         state.ripples.append((now - start) / 1000.0);
@@ -769,7 +648,6 @@ void FloatingBall::leaveEvent(QEvent *event)
     Q_UNUSED(event);
     m_hoverTarget = 0.0;
     m_pressedTarget = 0.0;
-    if (m_radialOpen && !m_dragging) {
-        closeRadial();
-    }
+    // The radial menu stays open on purpose: leaving the ball area must not
+    // cancel it, otherwise the badges can never be reached.
 }

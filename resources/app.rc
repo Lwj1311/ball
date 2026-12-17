@@ -1,0 +1,31 @@
+// Windows 可执行文件资源：漫画风图标与版本信息。
+// app_icon.ico 由 FloatingBall.exe --export-icon 依据 IconFactory 的绘制代码生成。
+
+101 ICON "app_icon.ico"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", "Desktop Floating Ball"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "FloatingBall"
+            VALUE "OriginalFilename", "FloatingBall.exe"
+            VALUE "ProductName", "Desktop Floating Ball"
+            VALUE "ProductVersion", "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

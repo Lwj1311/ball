@@ -68,12 +68,9 @@ private:
     // Radial starfield menu.
     void closeRadial();
     void triggerAction(int index);
-    QColor actionColor(int index) const;
     int actionAt(const QPointF &pos) const;
     void refreshActionRects();
     void paintRadial(QPainter *painter);
-    void drawActionGlyph(QPainter *painter, int index,
-                         const QPointF &pos, qreal radius) const;
 
     QSystemTrayIcon *m_tray = nullptr;
 
@@ -95,13 +92,15 @@ private:
 
     QList<qint64> m_ripples;
 
-    QSize m_normalSize = QSize(108, 108);
-    QSize m_expandedSize = QSize(280, 280);
+    QSize m_normalSize = QSize(108, 108);   // ball render size
+    QSize m_windowSize = QSize(176, 176);   // idle window, extra room for ripples
+    QSize m_expandedSize = QSize(300, 300);
     QPoint m_savedCenter;
     QPoint m_lastMousePos;
-    bool m_bounceEnabled = true;
     bool m_radialOpen = false;
     qreal m_radialProgress = 0.0;
+    qreal m_spin = 0.0;            // orbit angle, advances except while hovering a badge
+    qint64 m_lastTick = 0;
     int m_hoveredAction = -1;
     int m_pressedAction = -1;
     QVector<QRectF> m_actionRects;

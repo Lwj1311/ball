@@ -36,11 +36,14 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(QStringLiteral("export-icon")) ||
         parser.isSet(QStringLiteral("export-preview"))) {
-        const QString name = parser.isSet(QStringLiteral("export-icon"))
-                                 ? QStringLiteral("app_icon.png")
-                                 : QStringLiteral("preview.png");
+        if (parser.isSet(QStringLiteral("export-icon"))) {
+            const bool pngOk = IconFactory::makeIcon(256)
+                                   .save(directory + QStringLiteral("/app_icon.png"));
+            const bool icoOk = IconFactory::saveIco(directory + QStringLiteral("/app_icon.ico"));
+            return (pngOk && icoOk) ? 0 : 1;
+        }
         const QPixmap image = IconFactory::makeIcon(256);
-        return image.save(directory + "/" + name) ? 0 : 1;
+        return image.save(directory + QStringLiteral("/preview.png")) ? 0 : 1;
     }
 
     if (parser.isSet(QStringLiteral("capture-desktop"))) {
