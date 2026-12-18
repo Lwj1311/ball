@@ -648,48 +648,6 @@ void FloatingBall::addRipple()
     }
 }
 
-void FloatingBall::snapToEdge()
-{
-    QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
-    if (!screen) {
-        screen = QGuiApplication::primaryScreen();
-    }
-    if (!screen) {
-        return;
-    }
-
-    const QRect available = screen->availableGeometry();
-    const QRect current = frameGeometry();
-    const int margin = 14;
-    int x = current.left();
-    int y = current.top();
-
-    if (qAbs(current.left() - available.left()) < 90) {
-        x = available.left() + margin;
-    } else if (qAbs(available.right() - current.right()) < 90) {
-        x = available.right() - current.width() - margin;
-    }
-
-    if (qAbs(current.top() - available.top()) < 90) {
-        y = available.top() + margin;
-    } else if (qAbs(available.bottom() - current.bottom()) < 90) {
-        y = available.bottom() - current.height() - margin;
-    }
-
-    // A deliberate drag (or its edge snap) redefines the home spot.
-    m_homePos = QPoint(x, y);
-    if (x == current.left() && y == current.top()) {
-        return;
-    }
-
-    QPropertyAnimation *animation = new QPropertyAnimation(this, "pos");
-    animation->setDuration(240);
-    animation->setEasingCurve(QEasingCurve::OutCubic);
-    animation->setStartValue(current.topLeft());
-    animation->setEndValue(QPoint(x, y));
-    animation->start(QAbstractAnimation::DeleteWhenStopped);
-}
-
 // ---------- Radial starfield menu ----------
 
 void FloatingBall::openRadial()
@@ -1161,6 +1119,33 @@ void FloatingBall::animate()
             m_ripples.removeAt(i);
         }
     }
+
+    // Continuous walking limbs: follow the actual horizontal window motion so
+    // idle strolling, gliding and horizontal dragging all drive the stride.
+    const int currentX = pos().x();
+    if (!m_walkTrackInit) {
+        m_walkTrackInit = true;
+        m_lastTrackX = currentX;
+    }
+    const int dx = currentX - m_lastTrackX;
+    m_lastTrackX = currentX;
+    if (dx != 0) {
+        m_lastHorizontalMoveAt = now;
+        m_walkDir = dx > 0 ? 1.0 : -1.0;
+    }
+    const bool movingHorizontally =
+        !m_radialOpen && (now - m_lastHorizontalMoveAt) < 160;
+    const double walkTarget = movingHorizontally ? 1.0 : 0.0;
+    m_walkBlend += (walkTarget - m_walkBlend)
+                   * qBound(0.0, delta * 14.0, 1.0);
+    if (movingHorizontally && delta > 0.0) {
+        const double speed = qAbs(dx) / delta;
+        m_walkSpeed += (speed - m_walkSpeed) * 0.25;
+        m_walkPhase += delta * (8.0 + qMin(8.0, m_walkSpeed * 0.12));
+    } else {
+        m_walkSpeed += (0.0 - m_walkSpeed) * 0.15;
+    }
+
     update();
 }
 
@@ -1182,6 +1167,8 @@ void FloatingBall::paintEvent(QPaintEvent *event)
 
     state.idleTime = now / 1000.0;
     state.walkDir = m_walkDir;
+    state.walkBlend = m_walkBlend;
+    state.walkPhase = m_walkPhase;
     state.lookX = m_lookX;
     state.lookY = m_lookY;
     state.lift = m_lift;
@@ -1214,13 +1201,22 @@ void FloatingBall::mousePressEvent(QMouseEvent *event)
 {
     m_lastMousePos = event->pos();
 
+    bool closedRadial = false;
     if (m_radialOpen) {
-        m_pressedAction = actionAt(event->pos());
-        event->accept();
-        return;
+        const int index = actionAt(event->pos());
+        if (index >= 0) {
+            m_pressedAction = index;
+            event->accept();
+            return;
+        }
+        // Pressing the ball itself (not a badge) closes the ring and lets
+        // the same press start a drag, so the ball can be moved right away.
+        closeRadial();
+        closedRadial = true;
     }
 
     if (event->button() == Qt::LeftButton) {
+        m_closeOnlyPress = closedRadial;
         m_animation = BallAnimation::None;
         m_strollCarry = 0.0;
         m_dragging = true;
@@ -1257,23 +1253,14 @@ void FloatingBall::mouseMoveEvent(QMouseEvent *event)
     m_dragVXTarget += (targetVX - m_dragVXTarget) * 0.55;
     if ((global - m_pressGlobal).manhattanLength() > 6) {
         m_moved = true;
+        // A real drag takes over: cancel any pending expand/collapse glide.
+        m_windowSettling = false;
     }
 
-    QScreen *screen = QGuiApplication::screenAt(global);
-    if (!screen) {
-        screen = QGuiApplication::primaryScreen();
-    }
-    if (!screen) {
-        return;
-    }
-
-    const QRect available = screen->availableGeometry();
-    QPoint next = global - m_dragOffset;
-    next.setX(qBound(available.left() - width() / 3, next.x(),
-                     available.right() - width() * 2 / 3));
-    next.setY(qBound(available.top() - height() / 3, next.y(),
-                     available.bottom() - height() * 2 / 3));
-    move(next);
+    // Follow the cursor freely: no clamping to the screen edge or to the
+    // previous anchor. Since the cursor stays inside the grabbed window the
+    // ball can never be dragged completely out of the desktop.
+    move(global - m_dragOffset);
 }
 
 void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
@@ -1302,20 +1289,27 @@ void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
     m_dragVXTarget = 0.0;
 
     if (!m_moved) {
-        // A little pat on the head: bouncy hop, hearts and sparkles.
-        m_bounceVel = -78.0;
-        spawnPetBurst();
-        openRadial();
-        // Happy click reaction: blink, wave a paw and flap the wings while
-        // the radial menu is opening. openRadial() clears any old animation
-        // first, so start it afterwards.
-        startAnimation(BallAnimation::Greet);
+        if (!m_closeOnlyPress) {
+            // A little pat on the head: bouncy hop, hearts and sparkles.
+            m_bounceVel = -78.0;
+            spawnPetBurst();
+            openRadial();
+            // Happy click reaction: blink, wave a paw and flap the wings while
+            // the radial menu is opening. openRadial() clears any old animation
+            // first, so start it afterwards.
+            startAnimation(BallAnimation::Greet);
+        }
     } else {
         // Landing: squash (the spring rebounds) and kick up some dust.
         m_squash = 0.18;
         spawnDust(6);
-        snapToEdge();
+        // The drop spot becomes the new home anchor for the idle stroll.
+        // No edge snapping: the ball stays exactly where it was released.
+        m_homePos = pos();
+        m_strollCarry = 0.0;
+        m_strollPauseUntil = m_elapsed.elapsed() + 350;
     }
+    m_closeOnlyPress = false;
     saveState();
 }
 

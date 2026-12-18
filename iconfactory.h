@@ -43,6 +43,10 @@ struct BallRenderState
     double animationTime = 0.0;    // seconds since the animation started
     double walkDir = 1.0;          // +1 walking right, -1 walking left
 
+    // Idle walk cycle: 0..1 blended in whenever the ball moves horizontally.
+    double walkBlend = 0.0;        // 0 idle .. 1 walking
+    double walkPhase = 0.0;        // radians, drives arm / foot swing
+
     double idleTime = 0.0;         // global seconds, drives breathing / sway
     double blink = 0.0;            // 0 open .. 1 closed
     double lookX = 0.0;            // -1..1 attention direction

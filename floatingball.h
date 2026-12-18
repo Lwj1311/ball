@@ -76,7 +76,6 @@ private:
     void saveState();
     void applyAlwaysOnTop();
     void addRipple();
-    void snapToEdge();
     void playRandomAnimation();
     void startAnimation(BallAnimation animation);
 
@@ -104,6 +103,7 @@ private:
     QPoint m_pressGlobal;
     bool m_dragging = false;
     bool m_moved = false;
+    bool m_closeOnlyPress = false;
 
     double m_hover = 0.0;
     double m_hoverTarget = 0.0;
@@ -129,6 +129,14 @@ private:
     double m_strollSpeed = 24.0;
     double m_strollCarry = 0.0;
     qint64 m_strollPauseUntil = 0;
+
+    // Continuous walking limbs while the window moves horizontally.
+    double m_walkBlend = 0.0;
+    double m_walkPhase = 0.0;
+    double m_walkSpeed = 0.0;
+    qint64 m_lastHorizontalMoveAt = -10000;
+    int m_lastTrackX = 0;
+    bool m_walkTrackInit = false;
 
     // Idle life: blinking, gaze direction and drag / landing springs.
     qint64 m_nextBlinkAt = 0;

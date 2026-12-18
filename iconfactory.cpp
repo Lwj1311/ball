@@ -349,7 +349,8 @@ void drawFlapWing(QPainter *painter, qreal span)
                       QPointF(span * 0.52, -span * 0.10));
 }
 
-void drawWavingPaw(QPainter *painter, qreal length, qreal width)
+void drawWavingPaw(QPainter *painter, qreal length, qreal width,
+                   bool motionArcs = true)
 {
     // Arm points outward along +x from the shoulder at the origin.
     const qreal half = width * 0.5;
@@ -380,6 +381,9 @@ void drawWavingPaw(QPainter *painter, qreal length, qreal width)
                          pawRadius * 0.18, pawRadius * 0.15);
 
     // Two little motion arcs next to the paw sell the waving.
+    if (!motionArcs) {
+        return;
+    }
     painter->setBrush(Qt::NoBrush);
     painter->setPen(QPen(QColor(43, 43, 58, 170), qMax(1.0, width * 0.09),
                          Qt::SolidLine, Qt::RoundCap));
@@ -390,6 +394,25 @@ void drawWavingPaw(QPainter *painter, qreal length, qreal width)
     painter->drawArc(QRectF(tip.x() - arc * 1.35, -arc * 1.3,
                            arc * 2.7, arc * 2.6),
                      -26 * 16, 32 * 16);
+}
+
+void drawWalkFoot(QPainter *painter, qreal width, qreal height)
+{
+    // Chubby little pod-shaped foot, centred at the origin. Drawn behind the
+    // sprite so the part peeking out under the body reads as a stepping paw.
+    const qreal corner = height * 0.46;
+    QPainterPath foot;
+    foot.addRoundedRect(QRectF(-width / 2.0, -height / 2.0, width, height),
+                        corner, corner);
+    painter->setPen(QPen(ink, qMax(1.3, width * 0.13), Qt::SolidLine,
+                         Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(QColor("#FFF7EA"));
+    painter->drawPath(foot);
+
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor("#FF9DBB"));
+    painter->drawEllipse(QPointF(0.0, height * 0.16),
+                         width * 0.16, height * 0.14);
 }
 
 struct BallPose
@@ -431,6 +454,17 @@ BallPose poseFromState(const BallRenderState &state)
     pose.offsetY += state.bounceY;
     pose.scaleY *= 1.0 - state.squash;
     pose.scaleX *= 1.0 + 0.5 * state.squash;
+
+    if (state.walkBlend > 0.001 && state.animation != BallAnimation::Walk) {
+        // Subtle step bob and tilt while gliding horizontally, so the body
+        // moves with the swinging arms and stepping feet instead of sliding.
+        const double wb = state.walkBlend;
+        const double step = qSin(state.walkPhase);
+        const double bob = qAbs(step);
+        pose.offsetY += wb * -1.6 * bob;
+        pose.angle += wb * (1.6 * step + 1.1 * state.walkDir);
+        pose.scaleY *= 1.0 + wb * 0.012 * bob;
+    }
 
     const double dur = animationSeconds(state.animation);
     const double t = state.animationTime;
@@ -665,6 +699,7 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
 
     const bool transformed = state.animation != BallAnimation::None
         || state.lift > 0.002 || state.blink > 0.01
+        || state.walkBlend > 0.002
         || qAbs(state.squash) > 0.002 || qAbs(state.bounceY) > 0.05
         || qAbs(pose.angle) > 0.02 || qAbs(pose.offsetX) > 0.02
         || qAbs(pose.offsetY) > 0.02
@@ -693,6 +728,22 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
                                     ? windowEnv(gp, 0.08, 0.84)
                                     : 0.0;
 
+        // Walking limbs: driven by the continuous horizontal-motion blend,
+        // and also by the one-shot Walk performance even while the ball rests.
+        double limbEnv = 0.0;
+        double limbPhase = state.walkPhase;
+        if (state.animation == BallAnimation::Walk) {
+            const double wp = qBound(0.0, state.animationTime / kWalkDuration, 1.0);
+            limbEnv = windowEnv(wp, 0.08, 0.88);
+            limbPhase = 2.0 * kPi * 2.7 * state.animationTime;
+        }
+        if (state.animation != BallAnimation::Greet && state.walkBlend > limbEnv) {
+            limbEnv = state.walkBlend;
+            limbPhase = state.walkPhase;
+        }
+        const double limbStep = qSin(limbPhase);
+        const double stepDir = state.walkDir >= 0.0 ? 1.0 : -1.0;
+
         // Wings sit behind the cat so only the flapping tips show around the
         // body silhouette.
         if (greetEnv > 0.01) {
@@ -714,6 +765,28 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
             painter->restore();
         }
 
+        // Stepping feet sit behind the sprite and alternate up/down and
+        // forward/back so they peek out under the belly as the cat walks.
+        if (limbEnv > 0.01) {
+            const qreal footW = pixels * 0.14;
+            const qreal footH = pixels * 0.105;
+            painter->save();
+            painter->setOpacity(limbEnv);
+            for (int side = -1; side <= 1; side += 2) {
+                const double sideStep = side < 0 ? limbStep : -limbStep;
+                const double lift = qMax(0.0, sideStep);
+                const qreal fx = side * pixels * 0.105
+                                 + stepDir * pixels * 0.022 * sideStep;
+                const qreal fy = pixels * 0.325 - pixels * 0.026 * lift;
+                painter->save();
+                painter->translate(fx, fy);
+                painter->rotate(side * 9.0 * lift);
+                drawWalkFoot(painter, footW, footH);
+                painter->restore();
+            }
+            painter->restore();
+        }
+
         const QRectF local(-pixels / 2.0, -pixels / 2.0, pixels, pixels);
         painter->drawPixmap(local, art, QRectF(art.rect()));
 
@@ -726,6 +799,30 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
             painter->translate(pixels * 0.27, pixels * 0.08);
             painter->rotate(-52.0 + 18.0 * wave);
             drawWavingPaw(painter, pixels * 0.28, pixels * 0.105);
+            painter->restore();
+        }
+
+        // Walking arms swing opposite each other at the sides of the body.
+        if (limbEnv > 0.01) {
+            const qreal armLength = pixels * 0.165;
+            const qreal armWidth = pixels * 0.082;
+            const qreal swing = 28.0 * limbStep;
+            painter->save();
+            painter->setOpacity(limbEnv);
+
+            painter->save();
+            painter->translate(pixels * 0.235, pixels * 0.115);
+            painter->rotate(58.0 - swing);
+            drawWavingPaw(painter, armLength, armWidth, false);
+            painter->restore();
+
+            painter->save();
+            painter->translate(-pixels * 0.235, pixels * 0.115);
+            painter->scale(-1.0, 1.0);
+            painter->rotate(58.0 + swing);
+            drawWavingPaw(painter, armLength, armWidth, false);
+            painter->restore();
+
             painter->restore();
         }
     } else {
