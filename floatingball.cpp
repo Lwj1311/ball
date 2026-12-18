@@ -47,6 +47,11 @@ constexpr int kEdgeInset = 14;
 // The cat may wander a little, but always stays near its home position.
 constexpr double kWalkRadius = 78.0;      // max horizontal roam from home
 constexpr double kIntroDuration = 0.85;   // seconds, pop-in on startup
+// Ring unfold timing. The orbit waits until the click hop reaches its apex so
+// the ring blooms out of the ball at the top of the jump and finishes opening
+// around the landing, instead of racing ahead of the hop.
+constexpr double kRingExpandDuration = 0.24;   // seconds, ease-out cubic
+constexpr qint64 kRingRevealFallbackMs = 320;  // wait cap if the hop is suppressed
 
 const QColor ink(43, 43, 58);
 
@@ -388,6 +393,14 @@ void FloatingBall::syncActions()
 {
     m_actions = ActionCatalog::instance().actions();
     m_actionRects.resize(m_actions.size());
+    // Rasterise the badge artwork once, now, instead of on the first frame
+    // that happens to show the radial menu.
+    QStringList iconPaths;
+    iconPaths.reserve(m_actions.size());
+    for (const ActionDef &action : m_actions) {
+        iconPaths.append(action.icon);
+    }
+    IconFactory::preloadBadges(iconPaths);
     if (m_radialOpen) {
         refreshActionRects();
     }
@@ -763,6 +776,9 @@ void FloatingBall::openRadial()
     m_pressedAction = -1;
     m_radialProgress = 0.0;
     m_spin = 0.0;
+    // Start the unfold only after the hop has taken off (see animate()).
+    m_radialOpenAt = m_elapsed.elapsed();
+    m_radialRevealStart = -1;
     refreshActionRects();
     addRipple();
     spawnSparkles(5);
@@ -776,6 +792,7 @@ void FloatingBall::closeRadial()
 
     m_radialOpen = false;
     m_radialProgress = 0.0;
+    m_radialRevealStart = -1;
     m_hoveredAction = -1;
     m_pressedAction = -1;
 
@@ -813,6 +830,13 @@ void FloatingBall::refreshActionRects()
 
 int FloatingBall::actionAt(const QPointF &pos) const
 {
+    // While the ring is still unfolding the badges are crowding the ball, so
+    // every badge rect overlaps the centre. Ignore hits until they have
+    // spread out; otherwise a quick press on the ball would fire a random
+    // badge instead of closing the menu / starting a drag.
+    if (m_radialProgress < 0.5) {
+        return -1;
+    }
     for (int i = 0; i < m_actionRects.size(); ++i) {
         if (m_actionRects.at(i).contains(pos)) {
             return i;
@@ -1146,8 +1170,26 @@ void FloatingBall::animate()
         }
     }
 
-    const double target = m_radialOpen ? 1.0 : 0.0;
-    m_radialProgress += (target - m_radialProgress) * 0.22;
+    if (m_radialOpen) {
+        // Hold the ring back until the click hop reaches its apex (the spring
+        // velocity changes sign, ~0.1 s after release), then ease it open
+        // while the ball is falling back down so both read as one motion.
+        if (m_radialRevealStart < 0
+            && (m_bounceVel >= 0.0 || now - m_radialOpenAt > kRingRevealFallbackMs)) {
+            m_radialRevealStart = now;
+        }
+        if (m_radialRevealStart >= 0) {
+            const double k = qBound(0.0, (now - m_radialRevealStart) / 1000.0
+                                             / kRingExpandDuration, 1.0);
+            const double inv = 1.0 - k;
+            m_radialProgress = 1.0 - inv * inv * inv;   // ease-out cubic
+        }
+    } else {
+        m_radialProgress += (0.0 - m_radialProgress) * 0.22;
+        if (m_radialProgress < 0.004) {
+            m_radialProgress = 0.0;
+        }
+    }
 
     if (m_radialOpen) {
         // The area around the orbit is transparent, so Windows sends the mouse

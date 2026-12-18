@@ -8,6 +8,7 @@
 #include <QImage>
 #include <QHash>
 #include <QLinearGradient>
+#include <QList>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
@@ -64,24 +65,42 @@ QPixmap ballArt()
 // QPainter's live bilinear scaling of a large pixmap at fractional ratios is
 // noticeably blurry, while QPixmap::scaled(SmoothTransformation) does proper
 // area filtering and the result is then blitted 1:1.
-QPixmap scaledBall(int pixels)
+//
+// Hover and press transitions sweep the rendered diameter through a band of
+// consecutive integer sizes, so each layer needs room for a whole band. The
+// old cache cleared itself as soon as it held 33 entries, which made the
+// expensive 1024 px smooth downscale run again in the middle of the hop; now
+// the oldest entry is evicted individually so a size is computed once.
+struct ScaledCache
 {
-    static QHash<int, QPixmap> cache;
-    const auto it = cache.constFind(pixels);
-    if (it != cache.constEnd()) {
-        return it.value();
-    }
-    const QPixmap source = ballArt();
+    static constexpr int kMaxEntries = 96;
+    QHash<int, QPixmap> items;
+    QList<int> order;   // insertion order, oldest first
+};
+
+QPixmap cachedScale(const QPixmap &source, int pixels, ScaledCache &cache)
+{
     if (source.isNull()) {
         return QPixmap();
     }
-    if (cache.size() > 32) {
-        cache.clear();
+    const auto it = cache.items.constFind(pixels);
+    if (it != cache.items.constEnd()) {
+        return it.value();
+    }
+    if (cache.items.size() >= ScaledCache::kMaxEntries && !cache.order.isEmpty()) {
+        cache.items.remove(cache.order.takeFirst());
     }
     const QPixmap scaled = source.scaled(pixels, pixels, Qt::IgnoreAspectRatio,
                                          Qt::SmoothTransformation);
-    cache.insert(pixels, scaled);
+    cache.items.insert(pixels, scaled);
+    cache.order.append(pixels);
     return scaled;
+}
+
+QPixmap scaledBall(int pixels)
+{
+    static ScaledCache cache;
+    return cachedScale(ballArt(), pixels, cache);
 }
 
 // Optional layered artwork: ball_base.png has the two front paws removed from
@@ -116,33 +135,20 @@ QPixmap pawArt(int side)
                               : QStringLiteral("paw_right.png"));
 }
 
-QPixmap scaledPawArt(const QPixmap &source, int pixels, QHash<int, QPixmap> &cache)
+QPixmap scaledPawArt(const QPixmap &source, int pixels, ScaledCache &cache)
 {
-    if (source.isNull()) {
-        return QPixmap();
-    }
-    const auto it = cache.constFind(pixels);
-    if (it != cache.constEnd()) {
-        return it.value();
-    }
-    if (cache.size() > 32) {
-        cache.clear();
-    }
-    const QPixmap scaled = source.scaled(pixels, pixels, Qt::IgnoreAspectRatio,
-                                         Qt::SmoothTransformation);
-    cache.insert(pixels, scaled);
-    return scaled;
+    return cachedScale(source, pixels, cache);
 }
 
 QPixmap scaledBallBase(int pixels)
 {
-    static QHash<int, QPixmap> cache;
+    static ScaledCache cache;
     return scaledPawArt(ballBaseArt(), pixels, cache);
 }
 
 QPixmap scaledPawLayer(int side, int pixels)
 {
-    static QHash<int, QPixmap> caches[2];
+    static ScaledCache caches[2];
     return scaledPawArt(pawArt(side), pixels, caches[side]);
 }
 
@@ -178,6 +184,37 @@ QSvgRenderer *badgeRenderer(const QString &configuredPath)
     QSvgRenderer *renderer = new QSvgRenderer(path);
     cache.insert(path, renderer);
     return renderer->isValid() ? renderer : nullptr;
+}
+
+// Rasterised badge artwork keyed by resolved icon path. Going through
+// QSvgRenderer on every frame costs ~1 ms per icon; with 13 orbit entries that
+// alone eats most of a 60 fps frame, and the first text element inside an SVG
+// even initialises the font engine (hundreds of ms in one paint event). Each
+// icon is therefore rendered once at a resolution with head-room for hover
+// scaling and HiDPI, then blitted scaled each frame.
+QPixmap badgePixmap(const QString &configuredPath)
+{
+    const QString path = resolveIconPath(configuredPath);
+    if (path.isEmpty()) {
+        return QPixmap();
+    }
+    static QHash<QString, QPixmap> cache;
+    const auto cached = cache.constFind(path);
+    if (cached != cache.constEnd()) {
+        return cached.value();
+    }
+    QPixmap pixmap;
+    if (QSvgRenderer *renderer = badgeRenderer(configuredPath)) {
+        constexpr int kRasterSide = 128;
+        pixmap = QPixmap(kRasterSide, kRasterSide);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer->render(&painter, QRectF(0, 0, kRasterSide, kRasterSide));
+        painter.end();
+    }
+    cache.insert(path, pixmap);   // a null pixmap remembers a missing icon
+    return pixmap;
 }
 
 // Four-point sparkle used by the dance / roll animations.
@@ -1411,9 +1448,9 @@ void IconFactory::drawBadge(QPainter *painter, const QString &iconPath,
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    QSvgRenderer *renderer = badgeRenderer(iconPath);
-    if (renderer) {
-        renderer->render(painter, target);
+    const QPixmap badge = badgePixmap(iconPath);
+    if (!badge.isNull()) {
+        painter->drawPixmap(target, badge, QRectF(badge.rect()));
     } else {
         // Missing user icon: keep the badge visible so the menu stays usable.
         painter->setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap));
@@ -1424,6 +1461,13 @@ void IconFactory::drawBadge(QPainter *painter, const QString &iconPath,
         painter->drawEllipse(target.center(), 2.2, 2.2);
     }
     painter->restore();
+}
+
+void IconFactory::preloadBadges(const QStringList &iconPaths)
+{
+    for (const QString &iconPath : iconPaths) {
+        badgePixmap(iconPath);
+    }
 }
 
 bool IconFactory::saveIco(const QString &path)

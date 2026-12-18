@@ -8,6 +8,11 @@
   <circle cx="50" cy="50" r="44" fill="url(#g)" stroke="#6B3E1E" stroke-width="5.5"/>
   <path d="M20 35 A34 34 0 0 1 41 17" fill="none" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="5" stroke-linecap="round"/>
   <rect x="18" y="26" width="64" height="48" rx="9" fill="#233B63" stroke="#6B3E1E" stroke-width="5"/>
-  <text x="27" y="59" font-family="Arial, sans-serif" font-size="27" font-weight="bold" fill="#FFF6DD">PS</text>
-  <line x1="60" y1="59" x2="72" y2="59" stroke="#FFD54A" stroke-width="5" stroke-linecap="round"/>
+  <!-- "PS" as stroked outlines instead of <text>: text rendering pulls in the
+       font engine on first draw, which stalled the opening radial frame. -->
+  <g fill="none" stroke="#FFF6DD" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M28.8 58.5 V40.6 H35 A4.6 4.6 0 0 1 35 49.8 H28.8"/>
+    <path d="M57.4 43 C56.2 41.1 54.2 40.2 52 40.2 C49 40.2 47.2 41.9 47.2 44.3 C47.2 46.8 49.5 47.8 52.4 48.7 C55.3 49.6 57.6 50.8 57.6 53.8 C57.6 56.6 55.3 58.5 52 58.5 C49.3 58.5 46.9 57.3 45.8 55.3"/>
+  </g>
+  <line x1="62" y1="59" x2="73.5" y2="59" stroke="#FFD54A" stroke-width="5" stroke-linecap="round"/>
 </svg>

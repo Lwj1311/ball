@@ -4,6 +4,7 @@
 #include <QList>
 #include <QPixmap>
 #include <QString>
+#include <QStringList>
 
 class QPainter;
 class QRectF;
@@ -90,6 +91,10 @@ public:
     // Vector icons stay sharp at any scale / DPI.
     static void drawBadge(QPainter *painter, const QString &iconPath,
                           const QRectF &target);
+
+    // Build the cached badge bitmaps up front so the first opening of the
+    // radial menu does not rasterise every icon inside a paint event.
+    static void preloadBadges(const QStringList &iconPaths);
 
     // Total duration in seconds of one loop of the given animation.
     static double animationDuration(BallAnimation animation);

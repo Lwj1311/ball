@@ -172,6 +172,10 @@ private:
     QPoint m_lastMousePos;
     bool m_radialOpen = false;
     qreal m_radialProgress = 0.0;
+    // Time of the click that opened the ring, and the moment the ring starts
+    // to bloom (the apex of the click hop). -1 while still waiting.
+    qint64 m_radialOpenAt = 0;
+    qint64 m_radialRevealStart = -1;
     qreal m_spin = 0.0;            // orbit angle, advances except while hovering a badge
     qint64 m_lastTick = 0;
     int m_hoveredAction = -1;
