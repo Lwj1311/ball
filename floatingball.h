@@ -48,6 +48,9 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    // Handles the "another instance was launched" notification on Windows.
+    bool nativeEvent(const QByteArray &eventType, void *message,
+                     qintptr *result) override;
 
 private slots:
     void animate();

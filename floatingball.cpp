@@ -33,6 +33,11 @@
 #endif
 
 namespace {
+#ifdef Q_OS_WIN
+// Posted by main.cpp when a second copy of the executable is launched.
+// Must stay in sync with kActivateMessage in main.cpp.
+constexpr UINT kActivateMessage = WM_APP + 1;
+#endif
 constexpr double PI = 3.14159265358979323846;
 // The window is wider than the ball so click ripples are not clipped; the
 // inset keeps the ball itself the same distance from the screen edge.
@@ -194,6 +199,9 @@ FloatingBall::FloatingBall(QWidget *parent)
     setFixedSize(m_windowSize);
     setMouseTracking(true);
     setWindowIcon(IconFactory::makeTrayIcon());
+    // Stable title used by a second launch to find this window with FindWindow.
+    // Invisible because the ball is frameless and uses Qt::Tool.
+    setWindowTitle(QStringLiteral("DesktopFloatingBall_MainWindow"));
 
     syncActions();
 
@@ -230,6 +238,38 @@ FloatingBall::~FloatingBall()
 {
     closeRadial();
     saveState();
+}
+
+bool FloatingBall::nativeEvent(const QByteArray &eventType, void *message,
+                               qintptr *result)
+{
+#ifdef Q_OS_WIN
+    const MSG *msg = static_cast<const MSG *>(message);
+    if (msg && msg->message == kActivateMessage) {
+        // Another copy of the executable was launched. Bring this ball
+        // forward and show a brief sparkle so the user gets a clear response
+        // instead of a silent exit or a second cat on the desktop.
+        if (!isVisible()) {
+            show();
+        }
+        raise();
+        activateWindow();
+        // Do not open the starfield menu here: the cursor is usually far away
+        // (the user double-clicked the exe), so animate() would close it on
+        // the very next frame. A ripple plus sparkles is a clear, brief
+        // "already running, over here" response instead.
+        addRipple();
+        spawnSparkles(12);
+        if (result) {
+            *result = 0;
+        }
+        return true;
+    }
+#else
+    Q_UNUSED(message);
+    Q_UNUSED(result);
+#endif
+    return QWidget::nativeEvent(eventType, message, result);
 }
 
 void FloatingBall::loadState()

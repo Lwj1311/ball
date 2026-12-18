@@ -13,6 +13,43 @@
 #include <QTextStream>
 #include <QTimer>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+#ifdef Q_OS_WIN
+namespace {
+// A named kernel mutex lives exactly as long as the owning process: no stale
+// lock after a crash and no connect/listen race. "Local\\" scopes it to the
+// current logon session, so other users' sessions stay independent.
+constexpr wchar_t kInstanceMutexName[] = L"Local\\DesktopFloatingBall_SingleInstance";
+// Must match setWindowTitle() in floatingball.cpp.
+constexpr wchar_t kMainWindowTitle[] = L"DesktopFloatingBall_MainWindow";
+// Must match kActivateMessage in floatingball.cpp.
+constexpr UINT kActivateMessage = WM_APP + 1;
+
+// Returns true if this process owns the one and only ball. Otherwise it
+// notifies the running instance and asks the caller to exit.
+bool acquireSingleInstance()
+{
+    static HANDLE mutex = ::CreateMutexW(nullptr, FALSE, kInstanceMutexName);
+    if (!mutex) {
+        return true;    // never block startup if the OS refuses the mutex
+    }
+    if (::GetLastError() != ERROR_ALREADY_EXISTS) {
+        return true;
+    }
+
+    if (HWND window = ::FindWindowW(nullptr, kMainWindowTitle)) {
+        ::ShowWindow(window, ::IsIconic(window) ? SW_RESTORE : SW_SHOW);
+        ::SetForegroundWindow(window);
+        ::PostMessageW(window, kActivateMessage, 0, 0);
+    }
+    return false;
+}
+}  // namespace
+#endif
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -102,6 +139,16 @@ int main(int argc, char *argv[])
         });
         return app.exec();
     }
+
+#ifdef Q_OS_WIN
+    // CLI helpers and the --capture-radial diagnostic above stay usable while
+    // the ball is running (e.g. rewriting actions.json or checking autostart).
+    // Only the normal interactive launch is guarded; a second launch forwards
+    // the request to the existing ball and exits.
+    if (!acquireSingleInstance()) {
+        return 0;
+    }
+#endif
 
     // Keep a generated icon asset beside the executable for reference.
     const QString iconPath = directory + QStringLiteral("/app_icon.png");
