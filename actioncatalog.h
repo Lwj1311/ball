@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
@@ -14,6 +15,11 @@ struct ActionDef
     QString icon;
     QString command;
     QStringList arguments;
+    // Only used by the "devcmd" action: "cmd" (default) opens a VS developer
+    // command prompt, "powershell" opens a VS developer PowerShell instead.
+    QString shell;
+    // Extra environment variables injected into the launched shell.
+    QMap<QString, QString> env;
     bool enabled = true;
 };
 

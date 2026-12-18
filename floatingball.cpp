@@ -109,6 +109,26 @@ QString notepadExecutable()
 // Locate vcvarsall.bat from the newest Visual Studio installation that has
 // the VC++ tools. Covers both the VS2022 Developer Prompt and the VS2026
 // Native Tools Prompt without hardcoding a version.
+// Values come from actions.json and end up inside a generated .bat line
+// `set "KEY=VALUE"`, so escape cmd metacharacters to keep it a single command.
+QString escapeBatValue(const QString &value)
+{
+    QString out;
+    out.reserve(value.size());
+    for (const QChar c : value) {
+        if (c == u'%') {
+            out += QStringLiteral("%%");
+        } else if (c == u'^' || c == u'&' || c == u'|' || c == u'<'
+                   || c == u'>' || c == u'(' || c == u')' || c == u'!') {
+            out += QLatin1Char('^');
+            out += c;
+        } else if (c != u'"') {
+            out += c;
+        }
+    }
+    return out;
+}
+
 QString vcvarsallPath()
 {
     const QString programFiles = qEnvironmentVariable("ProgramFiles");
@@ -365,28 +385,48 @@ void FloatingBall::resetPosition()
     addRipple();
 }
 
-void FloatingBall::openDeveloperCommandPrompt()
+void FloatingBall::openDeveloperCommandPrompt(const ActionDef &action)
 {
     const QString vcvars = vcvarsallPath();
     if (vcvars.isEmpty()) {
         qWarning() << "Cannot find vcvarsall.bat - no Visual Studio C++ tools installed";
         return;
     }
-    // cmd.exe has its own quoting rules: passing the already-quoted
-    // "\"<vcvars>\" x64" as one QStringList arg makes Qt escape the inner
-    // quotes into \"...\", which cmd treats literally and fails to launch.
-    // setNativeArguments() cannot be combined with startDetached(), so write a
-    // tiny wrapper .bat (path is a clean single argument) that just initializes
-    // the VC environment, and run it with `cmd /k` in a brand-new console.
-    const QString wrapper =
-        QDir::tempPath() + QStringLiteral("/floatingball_vsdevprompt.bat");
+
+    // `shell` in actions.json chooses between the two developer shells:
+    //   "cmd"        (default) -> cmd /k wrapper, an interactive cmd prompt
+    //   "powershell"           -> wrapper ends in `powershell -NoExit`, which
+    //                             inherits the console and the VC environment
+    const bool powershell = (action.shell == QLatin1String("powershell"));
+    const QString mode = powershell ? QStringLiteral("/c") : QStringLiteral("/k");
+    const QString title = powershell
+                              ? QStringLiteral("Visual Studio Developer PowerShell")
+                              : QStringLiteral("Visual Studio Developer Command Prompt");
+
+    // cmd.exe has its own quoting rules: passing an already-quoted string as a
+    // QStringList arg makes Qt escape the inner quotes, which cmd then treats
+    // literally. A tiny wrapper .bat (its path is a clean single argument)
+    // initializes the VC environment and sets the configured env vars.
+    const QString wrapper = QDir::tempPath()
+                            + (powershell ? QStringLiteral("/floatingball_vsdevps.bat")
+                                          : QStringLiteral("/floatingball_vsdevprompt.bat"));
+    QString script = QStringLiteral("@echo off\r\ntitle %1\r\ncall \"%2\" x64\r\n")
+                         .arg(title, vcvars);
+    for (auto it = action.env.constBegin(); it != action.env.constEnd(); ++it) {
+        script += QStringLiteral("set \"%1=%2\"\r\n")
+                      .arg(it.key(), escapeBatValue(it.value()));
+    }
+    if (powershell) {
+        // The wrapper is run with /c; PowerShell is the last command so the
+        // console stays alive until the user exits PowerShell.
+        script += QStringLiteral("powershell.exe -NoLogo -NoExit\r\n");
+    }
+
     QFile bat(wrapper);
     if (!bat.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         qWarning() << "Cannot write VS dev prompt wrapper:" << bat.errorString();
         return;
     }
-    const QString script = QStringLiteral("@echo off\r\ntitle Visual Studio Developer Command Prompt\r\ncall \"%1\" x64\r\n")
-                               .arg(vcvars);
     bat.write(script.toLocal8Bit());
     bat.close();
 
@@ -394,24 +434,23 @@ void FloatingBall::openDeveloperCommandPrompt()
     // QProcess::startDetached() inherits the parent's console, so under a
     // debugger the prompt shows up inside the debug output pane instead of
     // popping up its own window. CreateProcessW with CREATE_NEW_CONSOLE forces
-    // a fresh, standalone black console window. The raw command line avoids
+    // a fresh, standalone console window. The raw command line avoids
     // Qt's per-argument re-quoting entirely.
-    const QString commandLine = QStringLiteral("cmd.exe /k \"%1\"").arg(wrapper);
+    const QString commandLine = QStringLiteral("cmd.exe %1 \"%2\"").arg(mode, wrapper);
     std::wstring buffer = commandLine.toStdWString();
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info = {};
     if (!CreateProcessW(nullptr, buffer.data(), nullptr, nullptr, FALSE,
                         CREATE_NEW_CONSOLE, nullptr, nullptr, &startup, &info)) {
-        qWarning() << "Failed to start VS developer command prompt, error"
-                   << GetLastError();
+        qWarning() << "Failed to start VS developer shell, error" << GetLastError();
         return;
     }
     CloseHandle(info.hThread);
     CloseHandle(info.hProcess);
 #else
     QProcess::startDetached(QStringLiteral("cmd.exe"),
-                            QStringList() << QStringLiteral("/k") << wrapper);
+                            QStringList() << mode << wrapper);
 #endif
 }
 
@@ -732,7 +771,7 @@ void FloatingBall::triggerAction(int index)
     } else if (id == QLatin1String("reset")) {
         resetPosition();
     } else if (id == QLatin1String("devcmd")) {
-        openDeveloperCommandPrompt();
+        openDeveloperCommandPrompt(action);
     } else if (id == QLatin1String("quit")) {
         quitApp();
     } else if (id == QLatin1String("perform")) {

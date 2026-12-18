@@ -35,6 +35,25 @@ bool readString(const json &object, const char *key, QString &target)
     return true;
 }
 
+// Only plain environment variable names are accepted; anything else could
+// break out of the generated .bat `set "KEY=VALUE"` line.
+bool isValidEnvName(const QString &name)
+{
+    if (name.isEmpty()) {
+        return false;
+    }
+    for (int i = 0; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        const bool alpha = (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z')
+                           || c == u'_';
+        const bool digit = (c >= u'0' && c <= u'9');
+        if (!alpha && !(digit && i > 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool isKnownId(const QString &id)
 {
     static const QStringList ids = {
@@ -49,28 +68,48 @@ bool isKnownId(const QString &id)
     return ids.contains(id);
 }
 
+// Proxy used by the developer PowerShell entry; fully configurable in
+// actions.json, this is just a convenient default.
+const char *const kDefaultProxy = "http://127.0.0.1:51081";
+
 QVector<ActionDef> builtinActions()
 {
     QVector<ActionDef> actions;
-    const struct Builtin { const char *id; const char *label; const char *icon; } entries[] = {
-        {"explorer",    "文件管理器", "icons/explorer.svg"},
-        {"notepad",     "记事本",     "icons/notepad.svg"},
-        {"calculator",  "计算器",     "icons/calculator.svg"},
-        {"taskmanager", "任务管理器", "icons/taskmanager.svg"},
-        {"desktop",     "显示桌面",   "icons/desktop.svg"},
-        {"lock",        "锁屏",       "icons/lock.svg"},
-        {"alwaysOnTop", "置顶开关",   "icons/pintop.svg"},
-        {"autostart",   "开机自启动", "icons/autostart.svg"},
-        {"opacity",     "切换透明度", "icons/opacity.svg"},
-        {"reset",       "复位位置",   "icons/reset.svg"},
-        {"devcmd",      "VS 开发者命令行", "icons/terminal.svg"},
-        {"quit",        "退出",       "icons/power.svg"}
+    const struct Builtin {
+        const char *id;
+        const char *label;
+        const char *icon;
+        const char *shell;   // null -> leave ActionDef::shell empty (= cmd)
+        bool proxy;          // seed HTTP_PROXY / HTTPS_PROXY in env
+    } entries[] = {
+        {"explorer",    "文件管理器", "icons/explorer.svg",       nullptr, false},
+        {"notepad",     "记事本",     "icons/notepad.svg",        nullptr, false},
+        {"calculator",  "计算器",     "icons/calculator.svg",     nullptr, false},
+        {"taskmanager", "任务管理器", "icons/taskmanager.svg",    nullptr, false},
+        {"desktop",     "显示桌面",   "icons/desktop.svg",        nullptr, false},
+        {"lock",        "锁屏",       "icons/lock.svg",           nullptr, false},
+        {"alwaysOnTop", "置顶开关",   "icons/pintop.svg",         nullptr, false},
+        {"autostart",   "开机自启动", "icons/autostart.svg",      nullptr, false},
+        {"opacity",     "切换透明度", "icons/opacity.svg",        nullptr, false},
+        {"reset",       "复位位置",   "icons/reset.svg",          nullptr, false},
+        {"devcmd",      "VS 开发者命令行",     "icons/terminal.svg",   "cmd",        false},
+        {"devcmd",      "VS 开发者 PowerShell", "icons/powershell.svg", "powershell", true},
+        {"quit",        "退出",       "icons/power.svg",          nullptr, false}
     };
     for (const auto &entry : entries) {
         ActionDef action;
         action.id = QString::fromLatin1(entry.id);
         action.label = QString::fromUtf8(entry.label);
         action.icon = QString::fromLatin1(entry.icon);
+        if (entry.shell) {
+            action.shell = QString::fromLatin1(entry.shell);
+        }
+        if (entry.proxy) {
+            action.env.insert(QStringLiteral("HTTP_PROXY"),
+                              QString::fromLatin1(kDefaultProxy));
+            action.env.insert(QStringLiteral("HTTPS_PROXY"),
+                              QString::fromLatin1(kDefaultProxy));
+        }
         actions.append(action);
     }
     return actions;
@@ -129,6 +168,23 @@ bool ActionCatalog::reload()
                     readString(item, "label", action.label);
                     readString(item, "icon", action.icon);
                     readString(item, "command", action.command);
+                    readString(item, "shell", action.shell);
+
+                    const auto envIt = item.find("env");
+                    if (envIt != item.end() && envIt->is_object()) {
+                        for (auto it = envIt->begin(); it != envIt->end(); ++it) {
+                            if (!it.value().is_string()) {
+                                continue;
+                            }
+                            const QString name = toQString(it.key());
+                            if (!isValidEnvName(name)) {
+                                qWarning() << "ActionCatalog: invalid env name" << name
+                                           << "- skipped";
+                                continue;
+                            }
+                            action.env.insert(name, toQString(it.value().get<std::string>()));
+                        }
+                    }
 
                     const auto enabledIt = item.find("enabled");
                     if (enabledIt != item.end() && enabledIt->is_boolean()) {
@@ -186,6 +242,16 @@ bool ActionCatalog::saveDefaults()
         item["id"] = toStdString(action.id);
         item["label"] = toStdString(action.label);
         item["icon"] = toStdString(action.icon);
+        if (!action.shell.isEmpty()) {
+            item["shell"] = toStdString(action.shell);
+        }
+        if (!action.env.isEmpty()) {
+            json env = json::object();
+            for (auto it = action.env.constBegin(); it != action.env.constEnd(); ++it) {
+                env[toStdString(it.key())] = toStdString(it.value());
+            }
+            item["env"] = env;
+        }
         item["enabled"] = action.enabled;
         items.push_back(item);
     }

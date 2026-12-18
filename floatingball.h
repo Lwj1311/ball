@@ -60,7 +60,7 @@ private slots:
     void toggleAlwaysOnTop(bool enabled);
     void setOpacityLevel(double value);
     void resetPosition();
-    void openDeveloperCommandPrompt();
+    void openDeveloperCommandPrompt(const ActionDef &action);
     void quitApp();
     void trayActivated(QSystemTrayIcon::ActivationReason reason);
     void toggleVisibleFromTray();
