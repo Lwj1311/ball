@@ -29,6 +29,8 @@ qt_add_executable(FloatingBall WIN32
     main.cpp
     floatingball.h
     floatingball.cpp
+    comicmenu.h
+    comicmenu.cpp
     iconfactory.h
     iconfactory.cpp
     actioncatalog.h

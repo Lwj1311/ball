@@ -1,5 +1,6 @@
 ﻿#include "floatingball.h"
 
+#include "comicmenu.h"
 #include "iconfactory.h"
 
 #include <QAction>
@@ -316,7 +317,7 @@ void FloatingBall::buildTray()
 
     m_tray = new QSystemTrayIcon(IconFactory::makeTrayIcon(), this);
 
-    QMenu *trayMenu = new QMenu();
+    QMenu *trayMenu = new ComicMenu();
     QAction *toggle = trayMenu->addAction(QStringLiteral("显示 / 隐藏悬浮球"));
     connect(toggle, &QAction::triggered, this, &FloatingBall::toggleVisibleFromTray);
     QAction *perform = trayMenu->addAction(QStringLiteral("让小猫表演"));
