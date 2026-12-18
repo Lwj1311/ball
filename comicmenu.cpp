@@ -38,15 +38,15 @@ const char *const kStyleSheet = R"(
 QMenu {
     background: transparent;
     border: none;
-    padding: 4px 3px;
+    padding: 3px 2px;
     font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI";
     font-size: 9pt;
     font-weight: 700;
     color: #2B2B3A;
 }
 QMenu::item {
-    padding: 3px 14px 3px 28px;
-    margin: 1px 0px;
+    padding: 2px 10px 2px 12px;
+    margin: 0px 0px;
     border-radius: 9px;
     border: 2px solid transparent;
     background-color: transparent;
@@ -62,7 +62,7 @@ QMenu::item:disabled {
 }
 QMenu::separator {
     height: 1px;
-    margin: 4px 10px;
+    margin: 3px 6px;
     background-color: rgba(43, 43, 58, 60);
     border-radius: 1px;
 }
@@ -83,13 +83,20 @@ QMenu::indicator:checked {
 )";
 }
 
-ComicMenu::ComicMenu(QWidget *parent)
+ComicMenu::ComicMenu(QWidget *parent, bool reserveIndicator)
     : QMenu(parent)
 {
     setWindowFlags(windowFlags() | Qt::FramelessWindowHint
                    | Qt::NoDropShadowWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
-    setStyleSheet(QString::fromLatin1(kStyleSheet));
+    QString style = QString::fromLatin1(kStyleSheet);
+    if (reserveIndicator) {
+        // Leave room for the 12px indicator + 6px left margin inside the
+        // text padding so checkable entries do not overlap the label.
+        style.replace(QStringLiteral("padding: 2px 10px 2px 12px;"),
+                      QStringLiteral("padding: 2px 10px 2px 28px;"));
+    }
+    setStyleSheet(style);
 }
 
 void ComicMenu::paintEvent(QPaintEvent *event)

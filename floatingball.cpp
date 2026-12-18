@@ -4,6 +4,7 @@
 #include "iconfactory.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
@@ -277,6 +278,13 @@ void FloatingBall::loadState()
 {
     m_opacity = m_settings.value(QStringLiteral("general/opacity"), 0.94).toDouble();
     m_alwaysOnTop = m_settings.value("general/alwaysOnTop", true).toBool();
+    const int outfitValue = m_settings.value("general/outfit", 0).toInt();
+    if (outfitValue >= static_cast<int>(BallOutfit::None)
+        && outfitValue <= static_cast<int>(BallOutfit::Cape)) {
+        m_outfit = static_cast<BallOutfit>(outfitValue);
+    } else {
+        m_outfit = BallOutfit::None;
+    }
     m_opacity = qBound(0.30, m_opacity, 1.0);
 
     const QByteArray geometry = m_settings.value("geometry").toByteArray();
@@ -306,6 +314,7 @@ void FloatingBall::saveState()
     }
     m_settings.setValue("general/opacity", m_opacity);
     m_settings.setValue("general/alwaysOnTop", m_alwaysOnTop);
+    m_settings.setValue("general/outfit", static_cast<int>(m_outfit));
     m_settings.sync();
 }
 
@@ -324,13 +333,48 @@ void FloatingBall::buildTray()
     connect(perform, &QAction::triggered, this, &FloatingBall::playRandomAnimation);
     QAction *reload = trayMenu->addAction(QStringLiteral("重载菜单配置"));
     connect(reload, &QAction::triggered, this, &FloatingBall::reloadActions);
+
+    QMenu *outfitMenu = new ComicMenu(trayMenu, true);
+    outfitMenu->setTitle(QStringLiteral("换装"));
+    QActionGroup *outfitGroup = new QActionGroup(this);
+    outfitGroup->setExclusive(true);
+    struct OutfitEntry {
+        BallOutfit outfit;
+        const char *label;
+    };
+    const OutfitEntry outfitEntries[] = {
+        {BallOutfit::None, "原版"},
+        {BallOutfit::Scarf, "红围巾"},
+        {BallOutfit::Sailor, "水手服"},
+        {BallOutfit::Cape, "星夜披风"}
+    };
+    for (const OutfitEntry &entry : outfitEntries) {
+        QAction *outfitAction =
+            outfitMenu->addAction(QString::fromUtf8(entry.label));
+        outfitAction->setCheckable(true);
+        outfitAction->setChecked(m_outfit == entry.outfit);
+        outfitGroup->addAction(outfitAction);
+        const BallOutfit outfit = entry.outfit;
+        connect(outfitAction, &QAction::triggered, this,
+                [this, outfit]() { setOutfit(outfit); });
+    }
+    trayMenu->addMenu(outfitMenu);
+
+    // Plain (non-checkable) entry: the on/off state is spelled out in the
+    // label so no check-box column has to be reserved in the tray menu.
     m_autostartAction = trayMenu->addAction(QStringLiteral("开机自启动"));
-    m_autostartAction->setCheckable(true);
-    m_autostartAction->setChecked(autostartEnabled());
+    auto refreshAutostartLabel = [this]() {
+        m_autostartAction->setText(
+            autostartEnabled() ? QStringLiteral("开机自启动（开）")
+                               : QStringLiteral("开机自启动（关）"));
+    };
+    refreshAutostartLabel();
     connect(m_autostartAction, &QAction::triggered, this,
-            [this](bool checked) { setAutostartEnabled(checked); });
-    connect(trayMenu, &QMenu::aboutToShow, this,
-            [this]() { m_autostartAction->setChecked(autostartEnabled()); });
+            [this, refreshAutostartLabel]() {
+                setAutostartEnabled(!autostartEnabled());
+                refreshAutostartLabel();
+            });
+    connect(trayMenu, &QMenu::aboutToShow, this, refreshAutostartLabel);
     trayMenu->addSeparator();
     QAction *quit = trayMenu->addAction(QStringLiteral("退出"));
     connect(quit, &QAction::triggered, this, &FloatingBall::quitApp);
@@ -458,6 +502,20 @@ void FloatingBall::resetPosition()
     animation->setEndValue(target);
     animation->start(QAbstractAnimation::DeleteWhenStopped);
     addRipple();
+}
+
+void FloatingBall::setOutfit(BallOutfit outfit)
+{
+    if (m_outfit == outfit) {
+        return;
+    }
+    m_outfit = outfit;
+    m_settings.setValue("general/outfit", static_cast<int>(m_outfit));
+    m_settings.sync();
+    m_bounceVel = -62.0;
+    spawnSparkles(9);
+    addRipple();
+    update();
 }
 
 void FloatingBall::openDeveloperCommandPrompt(const ActionDef &action)
@@ -1166,6 +1224,7 @@ void FloatingBall::paintEvent(QPaintEvent *event)
     }
 
     state.idleTime = now / 1000.0;
+    state.outfit = m_outfit;
     state.walkDir = m_walkDir;
     state.walkBlend = m_walkBlend;
     state.walkPhase = m_walkPhase;

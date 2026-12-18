@@ -9,7 +9,10 @@
 class ComicMenu : public QMenu
 {
 public:
-    explicit ComicMenu(QWidget *parent = nullptr);
+    // `reserveIndicator` keeps a wider left padding so the round indicator of
+    // checkable entries (e.g. the outfit picker) does not overlap the text.
+    // Menus without checkable entries stay compact.
+    explicit ComicMenu(QWidget *parent = nullptr, bool reserveIndicator = false);
 
 protected:
     void paintEvent(QPaintEvent *event) override;

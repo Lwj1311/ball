@@ -32,6 +32,18 @@ constexpr double kRollDuration = 2.6;
 constexpr double kGreetDuration = 1.5;
 const QColor ink(43, 43, 58);
 
+// "Play ball" orbit: the toy ball loops the whole cat instead of bouncing on
+// one side.  The ellipse hugs the cat silhouette (bottom on the ground line,
+// top just above the head), and one vertical hop is layered on top of the
+// orbit so the ball keeps bouncing up and down all the way around.
+constexpr double kToyBallRx = 47.0;
+constexpr double kToyBallRy = 42.0;
+constexpr double kToyBallCenterY = -9.0;
+constexpr double kToyBallHopPeriod = 0.6;   // 7 hops over the 4.2 s performance
+constexpr double kToyBallHopHeight = 24.0;
+constexpr double kToyBallRadius = 9.0;
+constexpr double kToyBallGroundY = 35.0;
+
 // Artwork lives next to the executable; CMake copies resources/ there on build.
 QString assetPath(const QString &relative)
 {
@@ -70,6 +82,68 @@ QPixmap scaledBall(int pixels)
                                          Qt::SmoothTransformation);
     cache.insert(pixels, scaled);
     return scaled;
+}
+
+// Optional layered artwork: ball_base.png has the two front paws removed from
+// the body, paw_left.png / paw_right.png keep each original paw on the same
+// 1024x1024 canvas so they can be redrawn with a swing without extra offsets.
+QPixmap assetArt(const QString &fileName)
+{
+    static QHash<QString, QPixmap> cache;
+    const auto it = cache.constFind(fileName);
+    if (it != cache.constEnd()) {
+        return it.value();
+    }
+    QPixmap pixmap(assetPath(QStringLiteral("images/") + fileName));
+    cache.insert(fileName, pixmap);
+    return pixmap;
+}
+
+QPixmap ballBaseArt()
+{
+    static QPixmap cached;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        cached = assetArt(QStringLiteral("ball_base.png"));
+    }
+    return cached;
+}
+
+QPixmap pawArt(int side)
+{
+    return assetArt(side == 0 ? QStringLiteral("paw_left.png")
+                              : QStringLiteral("paw_right.png"));
+}
+
+QPixmap scaledPawArt(const QPixmap &source, int pixels, QHash<int, QPixmap> &cache)
+{
+    if (source.isNull()) {
+        return QPixmap();
+    }
+    const auto it = cache.constFind(pixels);
+    if (it != cache.constEnd()) {
+        return it.value();
+    }
+    if (cache.size() > 32) {
+        cache.clear();
+    }
+    const QPixmap scaled = source.scaled(pixels, pixels, Qt::IgnoreAspectRatio,
+                                         Qt::SmoothTransformation);
+    cache.insert(pixels, scaled);
+    return scaled;
+}
+
+QPixmap scaledBallBase(int pixels)
+{
+    static QHash<int, QPixmap> cache;
+    return scaledPawArt(ballBaseArt(), pixels, cache);
+}
+
+QPixmap scaledPawLayer(int side, int pixels)
+{
+    static QHash<int, QPixmap> caches[2];
+    return scaledPawArt(pawArt(side), pixels, caches[side]);
 }
 
 // Configured icon paths may be relative to resources/ (the shipped SVGs) or
@@ -415,6 +489,307 @@ void drawWalkFoot(QPainter *painter, qreal width, qreal height)
                          width * 0.16, height * 0.14);
 }
 
+// ---- Dress-up outfits -------------------------------------------------
+// Outfits are drawn in the same 1024x1024 coordinate space as ball.png so the
+// clothes follow the sprite through every bounce, tilt, flip and roll.
+QPointF outfitPoint(qreal s, qreal x, qreal y)
+{
+    return QPointF((x - 512.0) * s, (y - 512.0) * s);
+}
+
+QPen outfitPen(qreal s, qreal weight = 10.5)
+{
+    return QPen(QColor(58, 38, 48), qMax(1.15, weight * s), Qt::SolidLine,
+                Qt::RoundCap, Qt::RoundJoin);
+}
+
+void drawScarfOutfit(QPainter *painter, qreal pixels)
+{
+    const qreal s = pixels / 1024.0;
+    const auto P = [s](qreal x, qreal y) { return outfitPoint(s, x, y); };
+
+    // Hanging end of the scarf, tucked behind the wrapped band.
+    QPainterPath tail;
+    tail.moveTo(P(455, 656));
+    tail.cubicTo(P(486, 702), P(510, 748), P(486, 800));
+    tail.lineTo(P(560, 808));
+    tail.cubicTo(P(578, 748), P(552, 696), P(530, 654));
+    tail.closeSubpath();
+    QLinearGradient tailFill(P(470, 655), P(530, 815));
+    tailFill.setColorAt(0.0, QColor("#F46B76"));
+    tailFill.setColorAt(0.55, QColor("#E84F60"));
+    tailFill.setColorAt(1.0, QColor("#D23F56"));
+    painter->setPen(outfitPen(s));
+    painter->setBrush(tailFill);
+    painter->drawPath(tail);
+
+    // Cream stripes and a soft fold give the hanging end some fabric feel.
+    painter->setBrush(Qt::NoBrush);
+    painter->setPen(QPen(QColor(255, 232, 214, 220), qMax(1.0, 11.0 * s),
+                         Qt::SolidLine, Qt::RoundCap));
+    QPainterPath tailStripe;
+    tailStripe.moveTo(P(491, 764));
+    tailStripe.cubicTo(P(500, 778), P(514, 784), P(528, 782));
+    tailStripe.moveTo(P(489, 786));
+    tailStripe.cubicTo(P(504, 798), P(526, 800), P(548, 790));
+    painter->setPen(QPen(QColor(255, 232, 214, 210), qMax(0.95, 9.0 * s),
+                         Qt::SolidLine, Qt::RoundCap));
+    painter->drawPath(tailStripe);
+    painter->setPen(QPen(QColor(125, 28, 48, 120), qMax(0.95, 6.0 * s),
+                         Qt::SolidLine, Qt::RoundCap));
+    QPainterPath tailFold;
+    tailFold.moveTo(P(514, 700));
+    tailFold.cubicTo(P(534, 738), P(534, 772), P(522, 796));
+    painter->drawPath(tailFold);
+
+    // Little tassels along the bottom edge.
+    painter->setPen(outfitPen(s, 7.0));
+    for (int i = 0; i < 5; ++i) {
+        const qreal x = 496.0 + i * 13.0;
+        const qreal drop = (i % 2 == 0) ? 26.0 : 20.0;
+        painter->drawLine(P(x, 800), P(x + 2.0, 800 + drop));
+    }
+
+    // Main wrap around the neck and shoulders.
+    QPainterPath band;
+    band.moveTo(P(202, 584));
+    band.cubicTo(P(258, 630), P(342, 646), P(415, 646));
+    band.cubicTo(P(505, 646), P(588, 628), P(628, 586));
+    band.lineTo(P(636, 644));
+    band.cubicTo(P(592, 700), P(510, 714), P(415, 714));
+    band.cubicTo(P(318, 714), P(236, 696), P(190, 644));
+    band.closeSubpath();
+    QLinearGradient bandFill(P(420, 580), P(420, 720));
+    bandFill.setColorAt(0.0, QColor("#FF7B84"));
+    bandFill.setColorAt(0.48, QColor("#F25A6B"));
+    bandFill.setColorAt(1.0, QColor("#D84357"));
+    painter->setPen(outfitPen(s));
+    painter->setBrush(bandFill);
+    painter->drawPath(band);
+
+    // Soft highlight along the top fold.
+    QPainterPath highlight;
+    highlight.moveTo(P(236, 612));
+    highlight.cubicTo(P(294, 640), P(360, 650), P(414, 650));
+    painter->setPen(QPen(QColor(255, 224, 216, 190), qMax(1.0, 8.0 * s),
+                         Qt::SolidLine, Qt::RoundCap));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(highlight);
+
+    // Small knot where the hanging end starts.
+    painter->setPen(outfitPen(s, 9.0));
+    painter->setBrush(QColor("#E44E60"));
+    painter->drawEllipse(P(500, 676), 27.0 * s, 21.0 * s);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(255, 206, 200, 170));
+    painter->drawEllipse(P(495, 669), 9.0 * s, 6.0 * s);
+}
+
+void drawSailorOutfit(QPainter *painter, qreal pixels)
+{
+    const qreal s = pixels / 1024.0;
+    const auto P = [s](qreal x, qreal y) { return outfitPoint(s, x, y); };
+
+    // Navy sailor collar draped around the shoulders.
+    QPainterPath collar;
+    collar.moveTo(P(190, 572));
+    collar.cubicTo(P(150, 640), P(158, 714), P(222, 750));
+    collar.cubicTo(P(310, 792), P(535, 792), P(642, 746));
+    collar.cubicTo(P(704, 708), P(700, 636), P(648, 572));
+    collar.cubicTo(P(598, 606), P(522, 652), P(438, 704));
+    collar.cubicTo(P(354, 650), P(262, 606), P(190, 572));
+    collar.closeSubpath();
+    QLinearGradient collarFill(P(420, 565), P(420, 785));
+    collarFill.setColorAt(0.0, QColor("#5A7BC0"));
+    collarFill.setColorAt(0.55, QColor("#3F5F9F"));
+    collarFill.setColorAt(1.0, QColor("#304B86"));
+    painter->setPen(outfitPen(s));
+    painter->setBrush(collarFill);
+    painter->drawPath(collar);
+
+    // Classic white stripe along the collar edge.
+    QPainterPath trim;
+    trim.moveTo(P(184, 612));
+    trim.cubicTo(P(170, 678), P(190, 722), P(236, 746));
+    trim.cubicTo(P(325, 790), P(530, 790), P(638, 740));
+    trim.cubicTo(P(684, 718), P(696, 680), P(682, 630));
+    painter->setPen(QPen(QColor(250, 248, 240), qMax(1.1, 15.0 * s),
+                         Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(trim);
+
+    // Subtle fabric crease on each side.
+    painter->setPen(QPen(QColor(34, 52, 98, 150), qMax(0.95, 6.0 * s),
+                         Qt::SolidLine, Qt::RoundCap));
+    QPainterPath crease;
+    crease.moveTo(P(214, 652));
+    crease.cubicTo(P(228, 692), P(262, 720), P(304, 738));
+    crease.moveTo(P(650, 654));
+    crease.cubicTo(P(642, 690), P(612, 718), P(574, 736));
+    painter->drawPath(crease);
+
+    // Red neckerchief bow at the V of the collar.
+    QPainterPath leftLoop;
+    leftLoop.moveTo(P(438, 706));
+    leftLoop.cubicTo(P(410, 676), P(382, 680), P(388, 706));
+    leftLoop.cubicTo(P(384, 728), P(414, 734), P(438, 710));
+    leftLoop.closeSubpath();
+    QPainterPath rightLoop;
+    rightLoop.moveTo(P(438, 706));
+    rightLoop.cubicTo(P(466, 676), P(494, 680), P(488, 706));
+    rightLoop.cubicTo(P(492, 728), P(462, 734), P(438, 710));
+    rightLoop.closeSubpath();
+    QLinearGradient bowFill(P(438, 678), P(438, 734));
+    bowFill.setColorAt(0.0, QColor("#FF7D88"));
+    bowFill.setColorAt(1.0, QColor("#E84D62"));
+    painter->setPen(outfitPen(s, 9.0));
+    painter->setBrush(bowFill);
+    painter->drawPath(leftLoop);
+    painter->drawPath(rightLoop);
+
+    painter->setBrush(QColor("#F05E70"));
+    painter->drawEllipse(P(438, 707), 18.0 * s, 18.0 * s);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(255, 214, 214, 180));
+    painter->drawEllipse(P(434, 702), 6.0 * s, 4.5 * s);
+}
+
+void drawCapeBack(QPainter *painter, qreal pixels, double idleTime)
+{
+    const qreal s = pixels / 1024.0;
+    const auto P = [s](qreal x, qreal y) { return outfitPoint(s, x, y); };
+    const qreal sway = qSin(idleTime * 1.8) * 10.0;
+
+    QPainterPath cape;
+    cape.moveTo(P(215, 552));
+    cape.cubicTo(P(138, 620), P(100 + sway * 0.5, 738), P(122 + sway, 838));
+    cape.cubicTo(P(182 + sway, 872), P(248, 866), P(312 + sway * 0.4, 890));
+    cape.cubicTo(P(410, 916), P(512 + sway * 0.3, 896), P(584, 880));
+    cape.cubicTo(P(648 + sway, 864), P(696 + sway, 834), P(712 + sway * 0.5, 766));
+    cape.cubicTo(P(700, 668), P(656, 590), P(596, 550));
+    cape.closeSubpath();
+
+    QLinearGradient fill(P(420, 545), P(420, 925));
+    fill.setColorAt(0.0, QColor("#6C5AC0"));
+    fill.setColorAt(0.55, QColor("#5C4BA5"));
+    fill.setColorAt(1.0, QColor("#8A58B4"));
+    painter->setPen(outfitPen(s));
+    painter->setBrush(fill);
+    painter->drawPath(cape);
+
+    // Warm gold hem along the sweeping bottom edge.
+    QPainterPath hem;
+    hem.moveTo(P(140 + sway * 0.7, 800));
+    hem.cubicTo(P(166 + sway, 848), P(232, 860), P(322 + sway * 0.4, 876));
+    hem.cubicTo(P(414, 898), P(512 + sway * 0.3, 882), P(586, 866));
+    hem.cubicTo(P(644 + sway, 852), P(684 + sway, 828), P(700 + sway * 0.5, 786));
+    painter->setPen(QPen(QColor("#FFD76B"), qMax(1.0, 8.0 * s),
+                         Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(hem);
+
+    // Scattered constellation dots for a starry-night cloak.
+    const qreal starRadius = 32.0 * s;
+    const QColor starColors[3] = {QColor("#FFE58C"), QColor("#FFC6E6"),
+                                  QColor("#BCEBFF")};
+    const QPointF stars[6] = {
+        P(164, 732), P(196, 812), P(300, 856), P(596, 842),
+        P(660, 780), P(646, 688)
+    };
+    for (int i = 0; i < 6; ++i) {
+        drawSparkle(painter, stars[i].x(), stars[i].y(),
+                    starRadius * (i % 2 == 0 ? 1.0 : 0.72), starColors[i % 3],
+                    i * 0.35 + idleTime * 0.2);
+    }
+}
+
+void drawCapeFront(QPainter *painter, qreal pixels)
+{
+    const qreal s = pixels / 1024.0;
+    const auto P = [s](qreal x, qreal y) { return outfitPoint(s, x, y); };
+
+    // Ribbon collar holding the cape closed at the chest.
+    QPainterPath band;
+    band.moveTo(P(208, 576));
+    band.cubicTo(P(276, 618), P(350, 634), P(420, 634));
+    band.cubicTo(P(498, 634), P(566, 616), P(622, 580));
+    band.lineTo(P(632, 626));
+    band.cubicTo(P(578, 676), P(502, 690), P(420, 690));
+    band.cubicTo(P(340, 690), P(250, 672), P(200, 620));
+    band.closeSubpath();
+    QLinearGradient bandFill(P(420, 575), P(420, 692));
+    bandFill.setColorAt(0.0, QColor("#8470D0"));
+    bandFill.setColorAt(1.0, QColor("#5A47A3"));
+    painter->setPen(outfitPen(s));
+    painter->setBrush(bandFill);
+    painter->drawPath(band);
+
+    QPainterPath trim;
+    trim.moveTo(P(218, 618));
+    trim.cubicTo(P(282, 660), P(352, 676), P(420, 676));
+    trim.cubicTo(P(496, 676), P(566, 656), P(614, 620));
+    painter->setPen(QPen(QColor("#FFD76B"), qMax(1.0, 7.0 * s),
+                         Qt::SolidLine, Qt::RoundCap));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(trim);
+
+    // Golden star brooch at the centre.
+    const QPointF starCenter = P(420, 656);
+    const qreal outer = 36.0 * s;
+    const qreal inner = 16.0 * s;
+    QPainterPath star;
+    for (int i = 0; i < 10; ++i) {
+        const qreal radius = (i % 2 == 0) ? outer : inner;
+        const qreal angle = -kPi / 2.0 + i * kPi / 5.0;
+        const QPointF p = starCenter + QPointF(qCos(angle) * radius,
+                                               qSin(angle) * radius);
+        if (i == 0) {
+            star.moveTo(p);
+        } else {
+            star.lineTo(p);
+        }
+    }
+    star.closeSubpath();
+    QRadialGradient starFill(starCenter - QPointF(outer * 0.25, outer * 0.3),
+                             outer * 1.3);
+    starFill.setColorAt(0.0, QColor("#FFF7C8"));
+    starFill.setColorAt(0.6, QColor("#FFD65C"));
+    starFill.setColorAt(1.0, QColor("#F0A92E"));
+    painter->setPen(outfitPen(s, 8.5));
+    painter->setBrush(starFill);
+    painter->drawPath(star);
+}
+
+struct ToyBallState
+{
+    qreal x = 0.0;
+    qreal y = 0.0;
+    qreal radius = 0.0;
+    qreal shadow = 0.0;   // 0 hides the ground shadow, 1 is full size
+    qreal follow = 0.0;   // -1 on the left .. +1 on the right
+};
+
+// Position of the toy ball for a given time inside the PlayBall performance.
+// angle = 0 starts on the right, then the ball travels over the head to the
+// left side, down and in front of the feet, and back up the right side, so a
+// single performance covers one full lap including the left side.
+ToyBallState toyBallState(double t)
+{
+    ToyBallState ball;
+    const double p = qBound(0.0, t / kPlayBallDuration, 1.0);
+    const double env = windowEnv(p, 0.05, 0.90);
+    const double angle = -2.0 * kPi * p;
+    const double hop = qAbs(qSin(kPi * t / kToyBallHopPeriod));
+    ball.x = kToyBallRx * qCos(angle);
+    ball.y = kToyBallCenterY + kToyBallRy * qSin(angle)
+             - kToyBallHopHeight * hop;
+    ball.radius = kToyBallRadius * env;
+    ball.shadow = qBound(0.0, 1.0 - (kToyBallGroundY - 2.0 - ball.y) / 75.0,
+                         1.0) * env;
+    ball.follow = qCos(angle);
+    return ball;
+}
+
 struct BallPose
 {
     qreal offsetX = 0.0;
@@ -495,11 +870,13 @@ BallPose poseFromState(const BallRenderState &state)
     }
     case BallAnimation::PlayBall: {
         const double env = windowEnv(p, 0.05, 0.88);
-        const double swing = qSin(2.0 * kPi * t / 1.7);
-        pose.offsetX += env * (9.0 + 5.0 * swing);
-        pose.offsetY += env * -4.0 * qAbs(swing);
-        pose.angle += env * 6.5 * swing;
-        pose.scaleY *= 1.0 + env * 0.035 * qSin(2.0 * kPi * t / 0.85 + 1.2);
+        // The cat leans and shuffles after the toy ball as it loops around.
+        const double follow = toyBallState(t).follow;
+        const double hop = qAbs(qSin(kPi * t / kToyBallHopPeriod));
+        pose.offsetX += env * 4.0 * follow;
+        pose.offsetY += env * -2.5 * hop;
+        pose.angle += env * 7.0 * follow;
+        pose.scaleY *= 1.0 + env * 0.03 * hop;
         break;
     }
     case BallAnimation::Roll: {
@@ -686,6 +1063,22 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
     const BallPose pose = poseFromState(state);
     const int pixels = qMax(1, qRound(diameter));
 
+    // Walking limbs: driven by the continuous horizontal-motion blend, and
+    // also by the one-shot Walk performance even while the ball rests.
+    double limbEnv = 0.0;
+    double limbPhase = state.walkPhase;
+    if (state.animation == BallAnimation::Walk) {
+        const double wp = qBound(0.0, state.animationTime / kWalkDuration, 1.0);
+        limbEnv = windowEnv(wp, 0.08, 0.88);
+        limbPhase = 2.0 * kPi * 2.7 * state.animationTime;
+    }
+    if (state.animation != BallAnimation::Greet && state.walkBlend > limbEnv) {
+        limbEnv = state.walkBlend;
+        limbPhase = state.walkPhase;
+    }
+    const double limbStep = qSin(limbPhase);
+    const double stepDir = state.walkDir >= 0.0 ? 1.0 : -1.0;
+
     // Soft ground shadow keeps the cat anchored and sells the height changes.
     if (pose.shadowScale > 0.2) {
         painter->save();
@@ -706,7 +1099,13 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
         || qAbs(pose.scaleX - 1.0) > 0.0015 || qAbs(pose.scaleY - 1.0) > 0.0015
         || pose.flipX;
 
-    const QPixmap art = scaledBall(transformed ? pixels * 2 : pixels);
+    const int layerPixels = transformed ? pixels * 2 : pixels;
+    const QPixmap baseArt = scaledBallBase(layerPixels);
+    const QPixmap leftPawArt = scaledPawLayer(0, layerPixels);
+    const QPixmap rightPawArt = scaledPawLayer(1, layerPixels);
+    const bool hasPawLayers = !baseArt.isNull() && !leftPawArt.isNull()
+                              && !rightPawArt.isNull();
+    const QPixmap art = hasPawLayers ? baseArt : scaledBall(layerPixels);
     if (art.isNull()) {
         // Artwork missing: keep the widget visible instead of drawing nothing.
         painter->setPen(QPen(ink, outline));
@@ -714,6 +1113,63 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
         painter->drawEllipse(center, radius, radius);
         return;
     }
+
+    const QRectF local(-pixels / 2.0, -pixels / 2.0, pixels, pixels);
+    auto drawPawLayers = [&]() {
+        if (!hasPawLayers) {
+            return;
+        }
+        // Swing the cat's own front paws around their shoulder points: positive
+        // rotation lifts the left paw and lowers the right one, and vice versa.
+        const double s = limbEnv * limbStep;
+        const double angle = 18.0 * s;
+        const double liftLeft = qMax(0.0, s);
+        const double liftRight = qMax(0.0, -s);
+        const QPointF leftPivot((295.0 / 1024.0 - 0.5) * pixels,
+                                (588.0 / 1024.0 - 0.5) * pixels);
+        const QPointF rightPivot((490.0 / 1024.0 - 0.5) * pixels,
+                                 (604.0 / 1024.0 - 0.5) * pixels);
+
+        painter->save();
+        painter->translate(leftPivot + QPointF(-pixels * 0.012 * liftLeft,
+                                               -pixels * 0.018 * liftLeft));
+        painter->rotate(angle);
+        painter->translate(-leftPivot);
+        painter->drawPixmap(local, leftPawArt, QRectF(leftPawArt.rect()));
+        painter->restore();
+
+        painter->save();
+        painter->translate(rightPivot + QPointF(pixels * 0.012 * liftRight,
+                                                -pixels * 0.018 * liftRight));
+        painter->rotate(angle);
+        painter->translate(-rightPivot);
+        painter->drawPixmap(local, rightPawArt, QRectF(rightPawArt.rect()));
+        painter->restore();
+    };
+    auto drawOutfitBackLayer = [&]() {
+        if (state.outfit == BallOutfit::Cape) {
+            painter->save();
+            drawCapeBack(painter, pixels, state.idleTime);
+            painter->restore();
+        }
+    };
+    auto drawOutfitFrontLayer = [&]() {
+        painter->save();
+        switch (state.outfit) {
+        case BallOutfit::Scarf:
+            drawScarfOutfit(painter, pixels);
+            break;
+        case BallOutfit::Sailor:
+            drawSailorOutfit(painter, pixels);
+            break;
+        case BallOutfit::Cape:
+            drawCapeFront(painter, pixels);
+            break;
+        case BallOutfit::None:
+            break;
+        }
+        painter->restore();
+    };
 
     painter->save();
     painter->translate(center.x() + pose.offsetX, center.y() + pose.offsetY);
@@ -728,21 +1184,7 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
                                     ? windowEnv(gp, 0.08, 0.84)
                                     : 0.0;
 
-        // Walking limbs: driven by the continuous horizontal-motion blend,
-        // and also by the one-shot Walk performance even while the ball rests.
-        double limbEnv = 0.0;
-        double limbPhase = state.walkPhase;
-        if (state.animation == BallAnimation::Walk) {
-            const double wp = qBound(0.0, state.animationTime / kWalkDuration, 1.0);
-            limbEnv = windowEnv(wp, 0.08, 0.88);
-            limbPhase = 2.0 * kPi * 2.7 * state.animationTime;
-        }
-        if (state.animation != BallAnimation::Greet && state.walkBlend > limbEnv) {
-            limbEnv = state.walkBlend;
-            limbPhase = state.walkPhase;
-        }
-        const double limbStep = qSin(limbPhase);
-        const double stepDir = state.walkDir >= 0.0 ? 1.0 : -1.0;
+        drawOutfitBackLayer();
 
         // Wings sit behind the cat so only the flapping tips show around the
         // body silhouette.
@@ -787,8 +1229,9 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
             painter->restore();
         }
 
-        const QRectF local(-pixels / 2.0, -pixels / 2.0, pixels, pixels);
         painter->drawPixmap(local, art, QRectF(art.rect()));
+        drawOutfitFrontLayer();
+        drawPawLayers();
 
         // Waving paw in front, attached at the right side of the body so the
         // arm stays clear of the face.
@@ -801,32 +1244,11 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
             drawWavingPaw(painter, pixels * 0.28, pixels * 0.105);
             painter->restore();
         }
-
-        // Walking arms swing opposite each other at the sides of the body.
-        if (limbEnv > 0.01) {
-            const qreal armLength = pixels * 0.165;
-            const qreal armWidth = pixels * 0.082;
-            const qreal swing = 28.0 * limbStep;
-            painter->save();
-            painter->setOpacity(limbEnv);
-
-            painter->save();
-            painter->translate(pixels * 0.235, pixels * 0.115);
-            painter->rotate(58.0 - swing);
-            drawWavingPaw(painter, armLength, armWidth, false);
-            painter->restore();
-
-            painter->save();
-            painter->translate(-pixels * 0.235, pixels * 0.115);
-            painter->scale(-1.0, 1.0);
-            painter->rotate(58.0 + swing);
-            drawWavingPaw(painter, armLength, armWidth, false);
-            painter->restore();
-
-            painter->restore();
-        }
     } else {
+        drawOutfitBackLayer();
         painter->drawPixmap(QPointF(-pixels / 2.0, -pixels / 2.0), art);
+        drawOutfitFrontLayer();
+        drawPawLayers();
     }
 
     // Greet adds two happy blinks on top of any idle blink in progress.
@@ -898,14 +1320,16 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
         }
         painter->restore();
     } else if (state.animation == BallAnimation::PlayBall) {
-        // A little toy ball bounces up and down beside the cat.
-        const qreal ballX = 30.0 + 11.0 * qSin(2.0 * kPi * 0.8 * t);
-        const qreal ballY = 33.0 - 60.0 * qAbs(qSin(kPi * t / 0.85));
-        const qreal shadowScale = qBound(0.45, 1.0 - (33.0 - ballY) / 75.0, 1.0);
-        painter->save();
-        painter->translate(center);
-        drawToyBall(painter, ballX, ballY, 9.0, t * 210.0, shadowScale);
-        painter->restore();
+        // A little toy ball hops around the cat, looping the whole body so it
+        // bounces on the left side as well as the right.
+        const ToyBallState ball = toyBallState(t);
+        if (ball.radius > 0.2) {
+            painter->save();
+            painter->translate(center);
+            drawToyBall(painter, ball.x, ball.y, ball.radius, -t * 210.0,
+                        ball.shadow);
+            painter->restore();
+        }
     }
 
     // ---- Interactive particles (hearts, sparkles, notes, dust) ----

@@ -18,6 +18,15 @@ enum class BallAnimation
     Greet
 };
 
+// Dress-up outfits drawn on top of the ball artwork.
+enum class BallOutfit
+{
+    None = 0,
+    Scarf,
+    Sailor,
+    Cape
+};
+
 // Lightweight particle used for interactive feedback (hearts, stars, notes, dust).
 struct FxParticle
 {
@@ -42,6 +51,7 @@ struct BallRenderState
     BallAnimation animation = BallAnimation::None;
     double animationTime = 0.0;    // seconds since the animation started
     double walkDir = 1.0;          // +1 walking right, -1 walking left
+    BallOutfit outfit = BallOutfit::None;
 
     // Idle walk cycle: 0..1 blended in whenever the ball moves horizontally.
     double walkBlend = 0.0;        // 0 idle .. 1 walking

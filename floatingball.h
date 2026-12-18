@@ -63,6 +63,7 @@ private slots:
     void toggleAlwaysOnTop(bool enabled);
     void setOpacityLevel(double value);
     void resetPosition();
+    void setOutfit(BallOutfit outfit);
     void openDeveloperCommandPrompt(const ActionDef &action);
     void quitApp();
     void trayActivated(QSystemTrayIcon::ActivationReason reason);
@@ -112,6 +113,7 @@ private:
     double m_opacity = 0.94;
     double m_opacityBeforeDim = 0.94;
     bool m_alwaysOnTop = true;
+    BallOutfit m_outfit = BallOutfit::None;
 
     QList<qint64> m_ripples;
 
