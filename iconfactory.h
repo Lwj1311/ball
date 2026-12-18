@@ -14,7 +14,8 @@ enum class BallAnimation
     Walk,
     Dance,
     PlayBall,
-    Roll
+    Roll,
+    Greet
 };
 
 // Lightweight particle used for interactive feedback (hearts, stars, notes, dust).

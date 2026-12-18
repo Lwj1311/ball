@@ -10,7 +10,7 @@
 namespace {
 const QColor ink(43, 43, 58);
 constexpr double kPi = 3.14159265358979323846;
-constexpr qreal kRadius = 18.0;
+constexpr qreal kRadius = 14.0;
 
 // Four-point sparkle matching the dance / roll effects of the cat.
 void drawSparkle(QPainter *painter, qreal x, qreal y, qreal radius,
@@ -38,16 +38,16 @@ const char *const kStyleSheet = R"(
 QMenu {
     background: transparent;
     border: none;
-    padding: 8px 6px;
+    padding: 4px 3px;
     font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI";
-    font-size: 10pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #2B2B3A;
 }
 QMenu::item {
-    padding: 7px 22px 7px 40px;
-    margin: 2px 0px;
-    border-radius: 11px;
+    padding: 3px 14px 3px 28px;
+    margin: 1px 0px;
+    border-radius: 9px;
     border: 2px solid transparent;
     background-color: transparent;
 }
@@ -61,16 +61,16 @@ QMenu::item:disabled {
     color: #A9A5B0;
 }
 QMenu::separator {
-    height: 2px;
-    margin: 6px 14px;
-    background-color: rgba(43, 43, 58, 55);
+    height: 1px;
+    margin: 4px 10px;
+    background-color: rgba(43, 43, 58, 60);
     border-radius: 1px;
 }
 QMenu::indicator {
-    width: 16px;
-    height: 16px;
-    margin-left: 10px;
-    border-radius: 10px;
+    width: 12px;
+    height: 12px;
+    margin-left: 6px;
+    border-radius: 8px;
     border: 2px solid #2B2B3A;
     background: qradialgradient(cx:0.5, cy:0.5, radius:0.6, fx:0.35, fy:0.35,
                                 stop:0 #FFFFFF, stop:1 #FFF1D8);
@@ -103,22 +103,22 @@ void ComicMenu::paintEvent(QPaintEvent *event)
     fill.setColorAt(1.0, QColor(255, 240, 214));
 
     // Cream panel with the same ink outline as the cat artwork.
-    painter.setPen(QPen(ink, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(fill);
     painter.drawRoundedRect(panel, kRadius, kRadius);
 
     // Thin glossy highlight just inside the border.
-    painter.setPen(QPen(QColor(255, 255, 255, 170), 1.2));
+    painter.setPen(QPen(QColor(255, 255, 255, 170), 1.0));
     painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(panel.adjusted(3.0, 3.0, -3.0, -3.0),
-                            kRadius - 3.0, kRadius - 3.0);
+    painter.drawRoundedRect(panel.adjusted(2.5, 2.5, -2.5, -2.5),
+                            kRadius - 2.5, kRadius - 2.5);
 
     // Corner sparkles (same colours as the cat's magic effects).
-    drawSparkle(&painter, panel.left() + 17.0, panel.top() + 16.0, 5.2,
+    drawSparkle(&painter, panel.left() + 11.0, panel.top() + 11.0, 3.6,
                 QColor("#FFD54A"), 0.35);
-    drawSparkle(&painter, panel.left() + 29.0, panel.top() + 27.0, 2.8,
+    drawSparkle(&painter, panel.left() + 20.0, panel.top() + 19.0, 1.9,
                 QColor("#FF8FB5"), 0.0);
-    drawSparkle(&painter, panel.right() - 16.0, panel.bottom() - 14.0, 4.2,
+    drawSparkle(&painter, panel.right() - 11.0, panel.bottom() - 10.0, 3.0,
                 QColor("#8FD8FF"), 0.2);
     painter.end();
 

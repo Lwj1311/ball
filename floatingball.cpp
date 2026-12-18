@@ -1049,10 +1049,13 @@ void FloatingBall::animate()
     }
 
     // Idle animations: play one at random every few seconds; dragging or
-    // opening the radial menu interrupts the current performance.
+    // opening the radial menu interrupts the current performance, except the
+    // short click greeting which is meant to run while the menu opens.
     if (m_animation != BallAnimation::None) {
         const double seconds = (now - m_animationStart) / 1000.0;
-        if (m_radialOpen || m_dragging || seconds >= m_animDuration) {
+        const bool greeting = (m_animation == BallAnimation::Greet);
+        if ((m_radialOpen && !greeting) || m_dragging
+            || seconds >= m_animDuration) {
             // Performances are transient; the idle stroll keeps running.
             m_animation = BallAnimation::None;
             if (m_nextAnimationAt <= now) {
@@ -1303,6 +1306,10 @@ void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
         m_bounceVel = -78.0;
         spawnPetBurst();
         openRadial();
+        // Happy click reaction: blink, wave a paw and flap the wings while
+        // the radial menu is opening. openRadial() clears any old animation
+        // first, so start it afterwards.
+        startAnimation(BallAnimation::Greet);
     } else {
         // Landing: squash (the spring rebounds) and kick up some dust.
         m_squash = 0.18;

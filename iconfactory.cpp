@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QHash>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
@@ -28,6 +29,7 @@ constexpr double kWalkDuration = 3.2;
 constexpr double kDanceDuration = 4.4;
 constexpr double kPlayBallDuration = 4.2;
 constexpr double kRollDuration = 2.6;
+constexpr double kGreetDuration = 1.5;
 const QColor ink(43, 43, 58);
 
 // Artwork lives next to the executable; CMake copies resources/ there on build.
@@ -303,9 +305,91 @@ qreal animationSeconds(BallAnimation animation)
     case BallAnimation::Dance: return kDanceDuration;
     case BallAnimation::PlayBall: return kPlayBallDuration;
     case BallAnimation::Roll: return kRollDuration;
+    case BallAnimation::Greet: return kGreetDuration;
     case BallAnimation::None:
     default: return 1.0;
     }
+}
+
+// ---- Greet reaction: waving paw + flapping wings + happy blinks ----
+// The cat artwork is a single bitmap, so the limbs are drawn as vector
+// overlays on top of (paw) and behind (wings) the sprite in the same comic
+// style: cream fur fill, thick ink outline and pink paw pads.
+
+void drawFlapWing(QPainter *painter, qreal span)
+{
+    // Wing points outward along +x from the shoulder at the origin.
+    QPainterPath wing;
+    wing.moveTo(0.0, 0.0);
+    wing.cubicTo(span * 0.18, -span * 0.58, span * 0.72, -span * 0.72,
+                 span, -span * 0.46);
+    wing.cubicTo(span * 0.94, -span * 0.30, span * 0.84, -span * 0.14,
+                 span * 0.68, -span * 0.10);
+    wing.cubicTo(span * 0.62, span * 0.06, span * 0.46, span * 0.10,
+                 span * 0.34, span * 0.04);
+    wing.cubicTo(span * 0.22, span * 0.16, span * 0.08, span * 0.10,
+                 0.0, 0.0);
+    wing.closeSubpath();
+
+    QLinearGradient fill(QPointF(0.0, -span * 0.2), QPointF(span, 0.0));
+    fill.setColorAt(0.0, QColor("#FFF9EE"));
+    fill.setColorAt(0.55, QColor("#FFE4F0"));
+    fill.setColorAt(1.0, QColor("#BFE6FF"));
+    painter->setPen(QPen(ink, qMax(1.2, span * 0.055), Qt::SolidLine,
+                         Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(fill);
+    painter->drawPath(wing);
+
+    painter->setPen(QPen(QColor(43, 43, 58, 110), qMax(0.8, span * 0.028),
+                         Qt::SolidLine, Qt::RoundCap));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawLine(QPointF(span * 0.22, -span * 0.12),
+                      QPointF(span * 0.62, -span * 0.30));
+    painter->drawLine(QPointF(span * 0.22, -span * 0.02),
+                      QPointF(span * 0.52, -span * 0.10));
+}
+
+void drawWavingPaw(QPainter *painter, qreal length, qreal width)
+{
+    // Arm points outward along +x from the shoulder at the origin.
+    const qreal half = width * 0.5;
+    QPainterPath arm;
+    arm.addRoundedRect(QRectF(-width * 0.25, -half, length, width), half, half);
+    painter->setPen(QPen(ink, qMax(1.3, width * 0.12), Qt::SolidLine,
+                         Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(QColor("#FFF7EA"));
+    painter->drawPath(arm);
+
+    const QPointF paw(length - width * 0.18, 0.0);
+    const qreal pawRadius = width * 0.72;
+    painter->setPen(QPen(ink, qMax(1.3, width * 0.12), Qt::SolidLine,
+                         Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(QColor("#FFF7EA"));
+    painter->drawEllipse(paw, pawRadius, pawRadius);
+
+    // Pink toe beans on the palm side of the raised paw.
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor("#FF9DBB"));
+    painter->drawEllipse(paw + QPointF(pawRadius * 0.16, pawRadius * 0.10),
+                         pawRadius * 0.34, pawRadius * 0.28);
+    painter->drawEllipse(paw + QPointF(pawRadius * 0.48, -pawRadius * 0.36),
+                         pawRadius * 0.18, pawRadius * 0.15);
+    painter->drawEllipse(paw + QPointF(pawRadius * 0.60, 0.0),
+                         pawRadius * 0.18, pawRadius * 0.15);
+    painter->drawEllipse(paw + QPointF(pawRadius * 0.48, pawRadius * 0.36),
+                         pawRadius * 0.18, pawRadius * 0.15);
+
+    // Two little motion arcs next to the paw sell the waving.
+    painter->setBrush(Qt::NoBrush);
+    painter->setPen(QPen(QColor(43, 43, 58, 170), qMax(1.0, width * 0.09),
+                         Qt::SolidLine, Qt::RoundCap));
+    const QPointF tip(paw.x() + pawRadius + width * 0.35, 0.0);
+    const qreal arc = pawRadius * 1.7;
+    painter->drawArc(QRectF(tip.x() - arc, -arc, arc * 2.0, arc * 2.0),
+                     -30 * 16, 38 * 16);
+    painter->drawArc(QRectF(tip.x() - arc * 1.35, -arc * 1.3,
+                           arc * 2.7, arc * 2.6),
+                     -26 * 16, 32 * 16);
 }
 
 struct BallPose
@@ -396,6 +480,15 @@ BallPose poseFromState(const BallRenderState &state)
         const double sq = 0.14 * antic + 0.13 * land;
         pose.scaleY *= 1.0 - sq;
         pose.scaleX *= 1.0 + 0.55 * sq;
+        break;
+    }
+    case BallAnimation::Greet: {
+        const double env = windowEnv(p, 0.08, 0.84);
+        const double bounce = qAbs(qSin(kPi * t / 0.5));
+        pose.offsetY += env * -5.0 * bounce;
+        pose.angle += env * 3.2 * qSin(2.0 * kPi * t / 0.72);
+        pose.scaleY *= 1.0 + env * 0.025 * bounce;
+        pose.scaleX *= 1.0 - env * 0.012 * bounce;
         break;
     }
     case BallAnimation::None:
@@ -593,12 +686,68 @@ void IconFactory::renderBall(QPainter *painter, const QRectF &rect,
         // 2x supersampled sprite rotated / scaled down by the painter.
         painter->rotate(pose.angle);
         painter->scale((pose.flipX ? -1.0 : 1.0) * pose.scaleX, pose.scaleY);
+
+        const double gt = state.animationTime;
+        const double gp = qBound(0.0, gt / kGreetDuration, 1.0);
+        const double greetEnv = state.animation == BallAnimation::Greet
+                                    ? windowEnv(gp, 0.08, 0.84)
+                                    : 0.0;
+
+        // Wings sit behind the cat so only the flapping tips show around the
+        // body silhouette.
+        if (greetEnv > 0.01) {
+            const double flap = qSin(2.0 * kPi * gt / 0.42);
+            const qreal wingSpan = pixels * 0.46;
+            painter->save();
+            painter->setOpacity(greetEnv * 0.95);
+            painter->save();
+            painter->translate(pixels * 0.26, -pixels * 0.02);
+            painter->rotate(-16.0 + 18.0 * flap);
+            drawFlapWing(painter, wingSpan);
+            painter->restore();
+            painter->save();
+            painter->translate(-pixels * 0.26, -pixels * 0.02);
+            painter->scale(-1.0, 1.0);
+            painter->rotate(-16.0 + 18.0 * flap);
+            drawFlapWing(painter, wingSpan);
+            painter->restore();
+            painter->restore();
+        }
+
         const QRectF local(-pixels / 2.0, -pixels / 2.0, pixels, pixels);
         painter->drawPixmap(local, art, QRectF(art.rect()));
+
+        // Waving paw in front, attached at the right side of the body so the
+        // arm stays clear of the face.
+        if (greetEnv > 0.01) {
+            const double wave = qSin(2.0 * kPi * gt / 0.36);
+            painter->save();
+            painter->setOpacity(greetEnv);
+            painter->translate(pixels * 0.27, pixels * 0.08);
+            painter->rotate(-52.0 + 18.0 * wave);
+            drawWavingPaw(painter, pixels * 0.28, pixels * 0.105);
+            painter->restore();
+        }
     } else {
         painter->drawPixmap(QPointF(-pixels / 2.0, -pixels / 2.0), art);
     }
-    drawBlink(painter, pixels, state.blink);
+
+    // Greet adds two happy blinks on top of any idle blink in progress.
+    double blink = state.blink;
+    if (state.animation == BallAnimation::Greet) {
+        const auto pulse = [](double tt, double start) {
+            const double span = 0.16;
+            const double d = tt - start;
+            if (d < 0.0 || d > span) {
+                return 0.0;
+            }
+            const double k = d / span;
+            return k < 0.42 ? k / 0.42 : (1.0 - k) / 0.58;
+        };
+        blink = qMax(blink, qMax(pulse(state.animationTime, 0.12),
+                                 pulse(state.animationTime, 0.74)));
+    }
+    drawBlink(painter, pixels, blink);
     painter->restore();
 
     // ---- Animation-specific vector effects (crisp at any size) ----
