@@ -112,14 +112,20 @@ private:
 
     QList<qint64> m_ripples;
 
-    // Idle animations (walk / dance / play ball / roll).
+    // One-shot performances (walk / dance / play ball / roll).
     BallAnimation m_animation = BallAnimation::None;
     qint64 m_animationStart = 0;
     double m_animDuration = 0.0;
     qint64 m_nextAnimationAt = 0;
     double m_walkDir = 1.0;
-    bool m_walkMoving = false;
-    double m_walkCarry = 0.0;
+
+    // Continuous idle stroll around the home anchor. Independent of the
+    // performances above so the ball always drifts left/right, but only
+    // within kWalkRadius of where it started.
+    double m_strollDir = 1.0;
+    double m_strollSpeed = 24.0;
+    double m_strollCarry = 0.0;
+    qint64 m_strollPauseUntil = 0;
 
     // Idle life: blinking, gaze direction and drag / landing springs.
     qint64 m_nextBlinkAt = 0;
@@ -147,6 +153,9 @@ private:
     QSize m_windowSize = QSize(176, 176);   // idle window, extra room for ripples
     QSize m_expandedSize = QSize(300, 300);
     QPoint m_savedCenter;
+    // Smooth glide used when the radial window has to move to stay on screen.
+    QPoint m_windowTarget;
+    bool m_windowSettling = false;
     QPoint m_lastMousePos;
     bool m_radialOpen = false;
     qreal m_radialProgress = 0.0;

@@ -39,7 +39,6 @@ constexpr double PI = 3.14159265358979323846;
 constexpr int kEdgeInset = 14;
 // The cat may wander a little, but always stays near its home position.
 constexpr double kWalkRadius = 78.0;      // max horizontal roam from home
-constexpr double kWalkSpeed = 55.0;       // px per second
 constexpr double kIntroDuration = 0.85;   // seconds, pop-in on startup
 
 const QColor ink(43, 43, 58);
@@ -408,6 +407,9 @@ void FloatingBall::resetPosition()
     const QPoint target(available.right() - width() - kEdgeInset,
                         available.top() + 110);
     m_homePos = target;
+    // Let the reset glide finish before the stroll takes over the position.
+    m_strollPauseUntil = m_elapsed.elapsed() + 400;
+    m_strollCarry = 0.0;
     QPropertyAnimation *animation = new QPropertyAnimation(this, "pos");
     animation->setDuration(320);
     animation->setEasingCurve(QEasingCurve::OutBack);
@@ -517,51 +519,11 @@ void FloatingBall::startAnimation(BallAnimation animation)
     m_animation = animation;
     m_animationStart = m_elapsed.elapsed();
     m_animDuration = IconFactory::animationDuration(animation);
-    m_walkMoving = false;
-    m_walkCarry = 0.0;
 
+    // Walking is only a pose now: the continuous idle stroll owns the actual
+    // window movement, so the two never fight over the ball's position.
     if (animation == BallAnimation::Walk) {
-        // Wander only inside a small radius around home: head back once we
-        // have drifted, otherwise pick a random direction. This keeps the
-        // cat near its initial spot instead of piling up in one direction.
-        QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
-        if (!screen) {
-            screen = QGuiApplication::primaryScreen();
-        }
-        const QRect available = screen ? screen->availableGeometry()
-                                       : QRect(0, 0, 1920, 1080);
-        const QRect current = frameGeometry();
-        const double offset = double(current.left() - m_homePos.x());
-        int dir;
-        if (offset > 12.0) {
-            dir = -1;
-        } else if (offset < -12.0) {
-            dir = 1;
-        } else {
-            dir = QRandomGenerator::global()->bounded(2) == 0 ? -1 : 1;
-        }
-        const int leftSpace = current.left() - available.left();
-        const int rightSpace = available.right() - current.right();
-        if ((dir < 0 && leftSpace < 16) || (dir > 0 && rightSpace < 16)) {
-            dir = -dir;
-        }
-        m_walkDir = double(dir);
-
-        // Room left inside the roaming radius, and inside the screen.
-        const double radiusRoom = dir < 0 ? (kWalkRadius + offset)
-                                          : (kWalkRadius - offset);
-        const double screenRoom = double(dir < 0 ? leftSpace : rightSpace) - 8.0;
-        const double allowed = qMin(radiusRoom, screenRoom);
-        if (allowed < 20.0) {
-            // At the edge of the roaming area: just waddle in place.
-            m_walkMoving = false;
-            m_animDuration = 1.8;
-        } else {
-            const double want = 35.0 + QRandomGenerator::global()->bounded(45);
-            const double dist = qMin(want, allowed);
-            m_walkMoving = true;
-            m_animDuration = qBound(1.2, dist / kWalkSpeed, 2.4);
-        }
+        m_walkDir = m_strollDir;
     }
 }
 
@@ -701,12 +663,11 @@ void FloatingBall::openRadial()
     }
 
     m_animation = BallAnimation::None;
-    m_walkMoving = false;
-    m_walkCarry = 0.0;
-    // Settle the intro before expanding, so m_savedCenter is the home spot.
+    // Cancel the pop-in right where it is. Snapping back to the home spot in
+    // the middle of the intro made the very first click feel like a jump.
     if (m_introStart >= 0) {
-        move(m_homePos);
         m_introStart = -1;
+        m_homePos = pos();
     }
     m_savedCenter = frameGeometry().center();
 
@@ -729,8 +690,16 @@ void FloatingBall::openRadial()
     }
 
     setFixedSize(m_expandedSize);
-    move(safeCenter - QPoint(m_expandedSize.width() / 2,
-                             m_expandedSize.height() / 2));
+    const QPoint expandedTopLeft =
+        m_savedCenter - QPoint(m_expandedSize.width() / 2,
+                               m_expandedSize.height() / 2);
+    // Enlarging the window would shift the ball if the top-left stayed put,
+    // so move it to keep the ball centre unchanged. Any extra correction to
+    // stay on screen then glides in over a few frames instead of teleporting.
+    move(expandedTopLeft);
+    m_windowTarget = safeCenter - QPoint(m_expandedSize.width() / 2,
+                                         m_expandedSize.height() / 2);
+    m_windowSettling = (m_windowTarget != expandedTopLeft);
 
     m_radialOpen = true;
     m_hoveredAction = -1;
@@ -739,6 +708,7 @@ void FloatingBall::openRadial()
     m_spin = 0.0;
     refreshActionRects();
     addRipple();
+    spawnSparkles(5);
 }
 
 void FloatingBall::closeRadial()
@@ -752,9 +722,16 @@ void FloatingBall::closeRadial()
     m_hoveredAction = -1;
     m_pressedAction = -1;
 
+    // Shrink without moving the ball, then glide back to the saved centre.
+    const QPoint centerBefore = frameGeometry().center();
     setFixedSize(m_windowSize);
-    move(m_savedCenter - QPoint(m_windowSize.width() / 2,
-                                m_windowSize.height() / 2));
+    const QPoint keepTopLeft =
+        centerBefore - QPoint(m_windowSize.width() / 2,
+                              m_windowSize.height() / 2);
+    move(keepTopLeft);
+    m_windowTarget = m_savedCenter - QPoint(m_windowSize.width() / 2,
+                                            m_windowSize.height() / 2);
+    m_windowSettling = (m_windowTarget != keepTopLeft);
     refreshActionRects();
     // Give the cat a short breather before the next spontaneous performance.
     m_nextAnimationAt = m_elapsed.elapsed() + 2500
@@ -957,8 +934,9 @@ void FloatingBall::animate()
     // Any interaction cancels it immediately so the ball never fights the user.
     if (m_introStart >= 0) {
         if (m_dragging || m_radialOpen) {
-            move(m_homePos);
+            // Stop the intro where it is instead of snapping back to home.
             m_introStart = -1;
+            m_homePos = pos();
         } else {
             const double t = qMin(1.0, (now - m_introStart) / 1000.0 / kIntroDuration);
             // easeOutBack, gives a gentle overshoot before settling.
@@ -978,37 +956,55 @@ void FloatingBall::animate()
         }
     }
 
-    // A real walk nudges the whole window along the screen instead of waddling
-    // in place; stop at the screen edge.
-    if (m_animation == BallAnimation::Walk && m_walkMoving
-        && !m_radialOpen && !m_dragging && m_introStart < 0) {
+    // Smooth glide for the window repositioning done by expand / collapse.
+    if (m_windowSettling && !m_dragging) {
+        const QPointF current = QPointF(pos());
+        const QPointF next = current + (QPointF(m_windowTarget) - current) * 0.24;
+        if ((QPointF(m_windowTarget) - next).manhattanLength() < 0.8) {
+            move(m_windowTarget);
+            m_windowSettling = false;
+        } else {
+            move(next.toPoint());
+        }
+    }
+
+    // Idle stroll: the cat keeps drifting left/right around its home spot.
+    // Hard-limited to kWalkRadius (and the screen), so it never wanders far,
+    // and it turns around at the edge. Runs independently of the one-shot
+    // performances so the horizontal movement is always there.
+    if (!m_radialOpen && !m_dragging && m_introStart < 0 && !m_windowSettling
+        && now >= m_strollPauseUntil) {
         QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
         if (!screen) {
             screen = QGuiApplication::primaryScreen();
         }
-        if (screen) {
-            const QRect available = screen->availableGeometry();
-            m_walkCarry += m_walkDir * kWalkSpeed * delta;
-            const int step = int(m_walkCarry);
-            if (step != 0) {
-                m_walkCarry -= step;
+        const QRect available = screen ? screen->availableGeometry()
+                                       : QRect(0, 0, 1920, 1080);
+        const int minX = qMax(available.left(),
+                              int(m_homePos.x() - kWalkRadius));
+        const int maxX = qMin(available.right() - width(),
+                              int(m_homePos.x() + kWalkRadius));
+
+        m_strollCarry += m_strollDir * m_strollSpeed * delta;
+        const int step = int(m_strollCarry);
+        if (step != 0) {
+            m_strollCarry -= step;
+            const int wanted = pos().x() + step;
+            const int clamped = qBound(minX, wanted, maxX);
+            if (clamped != wanted) {
+                // Hit the roaming / screen edge: turn around, pause a beat and
+                // vary the pace so the motion never looks like a metronome.
+                m_strollDir = -m_strollDir;
+                m_strollCarry = 0.0;
+                m_strollSpeed = 18.0 + QRandomGenerator::global()->bounded(14);
+                m_strollPauseUntil = now + QRandomGenerator::global()->bounded(450);
+            } else {
                 QPoint next = pos();
-                next.setX(next.x() + step);
-                // Hard limits: the roaming radius around home AND the screen.
-                const int minX = qMax(available.left(),
-                                      int(m_homePos.x() - kWalkRadius));
-                const int maxX = qMin(available.right() - width(),
-                                      int(m_homePos.x() + kWalkRadius));
-                if (next.x() <= minX || next.x() >= maxX) {
-                    next.setX(qBound(minX, next.x(), maxX));
-                    move(next);
-                    m_animation = BallAnimation::None;
-                    m_walkMoving = false;
-                } else {
-                    move(next);
-                }
+                next.setX(clamped);
+                move(next);
             }
         }
+        m_walkDir = m_strollDir;   // walking pose faces the way we are going
     }
 
     // Idle animations: play one at random every few seconds; dragging or
@@ -1016,9 +1012,8 @@ void FloatingBall::animate()
     if (m_animation != BallAnimation::None) {
         const double seconds = (now - m_animationStart) / 1000.0;
         if (m_radialOpen || m_dragging || seconds >= m_animDuration) {
-            // A walk is only a temporary wander; never persist its position.
+            // Performances are transient; the idle stroll keeps running.
             m_animation = BallAnimation::None;
-            m_walkMoving = false;
             if (m_nextAnimationAt <= now) {
                 m_nextAnimationAt =
                     now + 3500 + QRandomGenerator::global()->bounded(4500);
@@ -1183,8 +1178,7 @@ void FloatingBall::mousePressEvent(QMouseEvent *event)
 
     if (event->button() == Qt::LeftButton) {
         m_animation = BallAnimation::None;
-        m_walkMoving = false;
-        m_walkCarry = 0.0;
+        m_strollCarry = 0.0;
         m_dragging = true;
         m_moved = false;
         m_pressGlobal = event->globalPosition().toPoint();
