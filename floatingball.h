@@ -1,5 +1,6 @@
 #pragma once
 
+#include "actioncatalog.h"
 #include "iconfactory.h"
 
 #include <QElapsedTimer>
@@ -33,6 +34,11 @@ public:
     // Used by the preview export mode to show the radial starfield menu.
     void openRadial();
 
+    // Windows startup (HKCU Run key) helpers.
+    static bool autostartEnabled();
+    static bool setAutostartEnabled(bool enabled);
+
+
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -54,13 +60,15 @@ private slots:
     void toggleAlwaysOnTop(bool enabled);
     void setOpacityLevel(double value);
     void resetPosition();
-    void showAbout();
+    void openDeveloperCommandPrompt();
     void quitApp();
     void trayActivated(QSystemTrayIcon::ActivationReason reason);
     void toggleVisibleFromTray();
+    void reloadActions();
 
 private:
     void buildTray();
+    void syncActions();
     void loadState();
     void saveState();
     void applyAlwaysOnTop();
@@ -83,6 +91,7 @@ private:
     void paintRadial(QPainter *painter);
 
     QSystemTrayIcon *m_tray = nullptr;
+    QAction *m_autostartAction = nullptr;
 
     QSettings m_settings;
     QTimer m_timer;
@@ -98,6 +107,7 @@ private:
     double m_pressed = 0.0;
     double m_pressedTarget = 0.0;
     double m_opacity = 0.94;
+    double m_opacityBeforeDim = 0.94;
     bool m_alwaysOnTop = true;
 
     QList<qint64> m_ripples;
@@ -138,4 +148,5 @@ private:
     int m_hoveredAction = -1;
     int m_pressedAction = -1;
     QVector<QRectF> m_actionRects;
+    QVector<ActionDef> m_actions;
 };

@@ -65,9 +65,10 @@ public:
     // Draw the ball image (plus click ripples and animation) into a painter.
     static void renderBall(QPainter *painter, const QRectF &rect, const BallRenderState &state);
 
-    // Draw radial badge artwork as vector graphics directly at the target size,
-    // so the icons stay sharp at any scale / DPI.
-    static void drawBadge(QPainter *painter, int index, const QRectF &target);
+    // Render a radial badge from the icon path configured in actions.json.
+    // Vector icons stay sharp at any scale / DPI.
+    static void drawBadge(QPainter *painter, const QString &iconPath,
+                          const QRectF &target);
 
     // Total duration in seconds of one loop of the given animation.
     static double animationDuration(BallAnimation animation);

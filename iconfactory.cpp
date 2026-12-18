@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QHash>
 #include <QPainter>
@@ -26,14 +27,6 @@ constexpr double kDanceDuration = 4.4;
 constexpr double kPlayBallDuration = 4.2;
 constexpr double kRollDuration = 2.6;
 const QColor ink(43, 43, 58);
-constexpr int kBadgeCount = 11;
-
-const char *badgeFiles[kBadgeCount] = {
-    "icons/explorer.svg", "icons/notepad.svg", "icons/calculator.svg",
-    "icons/taskmanager.svg", "icons/desktop.svg", "icons/lock.svg",
-    "icons/pintop.svg", "icons/opacity.svg", "icons/reset.svg",
-    "icons/about.svg", "icons/power.svg"
-};
 
 // Artwork lives next to the executable; CMake copies resources/ there on build.
 QString assetPath(const QString &relative)
@@ -75,21 +68,38 @@ QPixmap scaledBall(int pixels)
     return scaled;
 }
 
-QSvgRenderer *badgeRenderer(int index)
+// Configured icon paths may be relative to resources/ (the shipped SVGs) or
+// absolute paths to user-supplied artwork.
+QString resolveIconPath(const QString &configured)
 {
-    static QVector<QSvgRenderer *> renderers;
-    if (renderers.isEmpty()) {
-        renderers.resize(kBadgeCount);
-        for (int i = 0; i < kBadgeCount; ++i) {
-            renderers[i] = new QSvgRenderer(
-                assetPath(QString::fromLatin1(badgeFiles[i])));
-        }
+    if (configured.isEmpty()) {
+        return QString();
     }
-    if (index < 0 || index >= kBadgeCount) {
+    const QFileInfo info(configured);
+    if (info.isAbsolute()) {
+        return configured;
+    }
+    const QString inResources = assetPath(configured);
+    if (QFile::exists(inResources)) {
+        return inResources;
+    }
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/") + configured;
+}
+
+QSvgRenderer *badgeRenderer(const QString &configuredPath)
+{
+    const QString path = resolveIconPath(configuredPath);
+    if (path.isEmpty()) {
         return nullptr;
     }
-    QSvgRenderer *renderer = renderers.at(index);
-    return (renderer && renderer->isValid()) ? renderer : nullptr;
+    static QHash<QString, QSvgRenderer *> cache;
+    const auto cached = cache.constFind(path);
+    if (cached != cache.constEnd()) {
+        return (cached.value() && cached.value()->isValid()) ? cached.value() : nullptr;
+    }
+    QSvgRenderer *renderer = new QSvgRenderer(path);
+    cache.insert(path, renderer);
+    return renderer->isValid() ? renderer : nullptr;
 }
 
 // Four-point sparkle used by the dance / roll animations.
@@ -660,20 +670,29 @@ double IconFactory::animationDuration(BallAnimation animation)
     return animationSeconds(animation);
 }
 
-void IconFactory::drawBadge(QPainter *painter, int index, const QRectF &target)
+void IconFactory::drawBadge(QPainter *painter, const QString &iconPath,
+                            const QRectF &target)
 {
     if (!painter || target.isEmpty()) {
-        return;
-    }
-    QSvgRenderer *renderer = badgeRenderer(index);
-    if (!renderer) {
         return;
     }
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-    renderer->render(painter, target);
+
+    QSvgRenderer *renderer = badgeRenderer(iconPath);
+    if (renderer) {
+        renderer->render(painter, target);
+    } else {
+        // Missing user icon: keep the badge visible so the menu stays usable.
+        painter->setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap));
+        painter->setBrush(QColor(255, 248, 225));
+        painter->drawEllipse(target.adjusted(2.0, 2.0, -2.0, -2.0));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(ink);
+        painter->drawEllipse(target.center(), 2.2, 2.2);
+    }
     painter->restore();
 }
 

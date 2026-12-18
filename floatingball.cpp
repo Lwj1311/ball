@@ -5,11 +5,14 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QCursor>
+#include <QDir>
+#include <QDebug>
 #include <QEnterEvent>
+#include <QFile>
 #include <QGuiApplication>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -23,18 +26,138 @@
 #include <QtGlobal>
 #include <QtMath>
 
+#include <string>
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
 
 namespace {
 constexpr double PI = 3.14159265358979323846;
-constexpr int kActionCount = 11;
 // The window is wider than the ball so click ripples are not clipped; the
 // inset keeps the ball itself the same distance from the screen edge.
 constexpr int kEdgeInset = 14;
 
 const QColor ink(43, 43, 58);
+
+QString firstExisting(const QStringList &paths)
+{
+    for (const QString &path : paths) {
+        if (QFile::exists(path)) {
+            return path;
+        }
+    }
+    return QString();
+}
+
+// Startup is registered per-user so no administrator rights are required.
+// The quoted path keeps things correct even if the install directory has spaces.
+const char *kRunKey = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const char *kRunEntry = "DesktopFloatingBall";
+
+QString runCommand()
+{
+    const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    return QStringLiteral("\"%1\"").arg(exe);
+}
+
+// Prefer Notepad++ when it is installed in a common location or registered
+// in the Windows uninstall keys; fall back to the built-in Notepad.
+QString notepadExecutable()
+{
+    QStringList candidates;
+    const QString programFiles = qEnvironmentVariable("ProgramFiles");
+    const QString programFilesX86 = qEnvironmentVariable("ProgramFiles(x86)");
+    const QString localAppData = qEnvironmentVariable("LOCALAPPDATA");
+    if (!programFiles.isEmpty()) {
+        candidates << programFiles + QStringLiteral("/Notepad++/notepad++.exe");
+    }
+    if (!programFilesX86.isEmpty()) {
+        candidates << programFilesX86 + QStringLiteral("/Notepad++/notepad++.exe");
+    }
+    if (!localAppData.isEmpty()) {
+        candidates << localAppData + QStringLiteral("/Programs/Notepad++/notepad++.exe");
+    }
+    candidates << QStringLiteral("C:/Program Files/Notepad++/notepad++.exe")
+               << QStringLiteral("C:/Program Files (x86)/Notepad++/notepad++.exe");
+
+    const QString found = firstExisting(candidates);
+    if (!found.isEmpty()) {
+        return found;
+    }
+
+    const QStringList uninstallKeys = {
+        QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++"),
+        QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++"),
+        QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++")
+    };
+    for (const QString &key : uninstallKeys) {
+        QSettings settings(key, QSettings::NativeFormat);
+        const QString install = settings.value(QStringLiteral("InstallLocation")).toString();
+        if (!install.isEmpty() && QFile::exists(install + QStringLiteral("/notepad++.exe"))) {
+            return install + QStringLiteral("/notepad++.exe");
+        }
+        const QString displayIcon = settings.value(QStringLiteral("DisplayIcon")).toString();
+        const QString iconPath = displayIcon.split(QLatin1Char(',')).first();
+        if (!iconPath.isEmpty() && QFile::exists(iconPath)) {
+            return iconPath;
+        }
+    }
+    return QStringLiteral("notepad.exe");
+}
+
+// Locate vcvarsall.bat from the newest Visual Studio installation that has
+// the VC++ tools. Covers both the VS2022 Developer Prompt and the VS2026
+// Native Tools Prompt without hardcoding a version.
+QString vcvarsallPath()
+{
+    const QString programFiles = qEnvironmentVariable("ProgramFiles");
+    const QString programFilesX86 = qEnvironmentVariable("ProgramFiles(x86)");
+    const QString installerDir = programFilesX86.isEmpty()
+                                     ? QStringLiteral("C:/Program Files (x86)")
+                                     : programFilesX86;
+    const QString vswhere = installerDir
+                            + QStringLiteral("/Microsoft Visual Studio/Installer/vswhere.exe");
+    if (QFile::exists(vswhere)) {
+        QProcess probe;
+        probe.start(vswhere, QStringList()
+                    << QStringLiteral("-products") << QStringLiteral("*")
+                    << QStringLiteral("-requires")
+                    << QStringLiteral("Microsoft.VisualStudio.Component.VC.Tools.x86.x64")
+                    << QStringLiteral("-property") << QStringLiteral("installationPath")
+                    << QStringLiteral("-latest"));
+        if (probe.waitForFinished(5000)) {
+            const QString install =
+                QString::fromLocal8Bit(probe.readAllStandardOutput()).trimmed();
+            if (!install.isEmpty()) {
+                const QString candidate = install
+                                          + QStringLiteral("/VC/Auxiliary/Build/vcvarsall.bat");
+                if (QFile::exists(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+    }
+
+    QStringList roots;
+    if (!programFiles.isEmpty()) {
+        roots << programFiles;
+    }
+    roots << QStringLiteral("C:/Program Files");
+    QStringList candidates;
+    for (const QString &root : roots) {
+        for (const QString &year : {QStringLiteral("2026"), QStringLiteral("2022")}) {
+            for (const QString &edition : {QStringLiteral("Community"),
+                                           QStringLiteral("Professional"),
+                                           QStringLiteral("Enterprise")}) {
+                candidates << root + QStringLiteral("/Microsoft Visual Studio/")
+                              + year + QStringLiteral("/") + edition
+                              + QStringLiteral("/VC/Auxiliary/Build/vcvarsall.bat");
+            }
+        }
+    }
+    return firstExisting(candidates);
+}
 }
 
 FloatingBall::FloatingBall(QWidget *parent)
@@ -49,9 +172,10 @@ FloatingBall::FloatingBall(QWidget *parent)
     setMouseTracking(true);
     setWindowIcon(IconFactory::makeIcon(64));
 
-    m_actionRects.resize(kActionCount);
+    syncActions();
 
     loadState();
+    m_opacityBeforeDim = m_opacity;
     setWindowOpacity(m_opacity);
 
     buildTray();
@@ -108,6 +232,15 @@ void FloatingBall::buildTray()
     connect(toggle, &QAction::triggered, this, &FloatingBall::toggleVisibleFromTray);
     QAction *perform = trayMenu->addAction(QStringLiteral("让小猫表演"));
     connect(perform, &QAction::triggered, this, &FloatingBall::playRandomAnimation);
+    QAction *reload = trayMenu->addAction(QStringLiteral("重载菜单配置"));
+    connect(reload, &QAction::triggered, this, &FloatingBall::reloadActions);
+    m_autostartAction = trayMenu->addAction(QStringLiteral("开机自启动"));
+    m_autostartAction->setCheckable(true);
+    m_autostartAction->setChecked(autostartEnabled());
+    connect(m_autostartAction, &QAction::triggered, this,
+            [this](bool checked) { setAutostartEnabled(checked); });
+    connect(trayMenu, &QMenu::aboutToShow, this,
+            [this]() { m_autostartAction->setChecked(autostartEnabled()); });
     trayMenu->addSeparator();
     QAction *quit = trayMenu->addAction(QStringLiteral("退出"));
     connect(quit, &QAction::triggered, this, &FloatingBall::quitApp);
@@ -115,6 +248,43 @@ void FloatingBall::buildTray()
 
     connect(m_tray, &QSystemTrayIcon::activated, this, &FloatingBall::trayActivated);
     m_tray->show();
+}
+
+void FloatingBall::syncActions()
+{
+    m_actions = ActionCatalog::instance().actions();
+    m_actionRects.resize(m_actions.size());
+    if (m_radialOpen) {
+        refreshActionRects();
+    }
+}
+
+void FloatingBall::reloadActions()
+{
+    ActionCatalog::instance().reload();
+    if (m_radialOpen) {
+        closeRadial();
+    }
+    syncActions();
+    addRipple();
+}
+
+bool FloatingBall::autostartEnabled()
+{
+    QSettings settings(QString::fromLatin1(kRunKey), QSettings::NativeFormat);
+    return settings.contains(QString::fromLatin1(kRunEntry));
+}
+
+bool FloatingBall::setAutostartEnabled(bool enabled)
+{
+    QSettings settings(QString::fromLatin1(kRunKey), QSettings::NativeFormat);
+    if (enabled) {
+        settings.setValue(QString::fromLatin1(kRunEntry), runCommand());
+    } else {
+        settings.remove(QString::fromLatin1(kRunEntry));
+    }
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 void FloatingBall::applyAlwaysOnTop()
@@ -151,7 +321,7 @@ void FloatingBall::openExplorer()
 
 void FloatingBall::openNotepad()
 {
-    QProcess::startDetached(QStringLiteral("notepad.exe"));
+    QProcess::startDetached(notepadExecutable());
 }
 
 void FloatingBall::openCalculator()
@@ -195,22 +365,54 @@ void FloatingBall::resetPosition()
     addRipple();
 }
 
-void FloatingBall::showAbout()
+void FloatingBall::openDeveloperCommandPrompt()
 {
-    QMessageBox::about(
-        this,
-        QStringLiteral("关于桌面悬浮球"),
-        QStringLiteral("<h3>桌面悬浮球 v1.0</h3>"
-                       "<p>基于本机 <b>Qt 6.8.3 (MSVC 2022)</b> 开发。"
-                       "漫画风图标与环绕星环均由 QPainter 代码实时绘制。</p>"
-                       "<p><b>操作：</b><br>"
-                       "左键点击：摸摸小猫并展开功能星环<br>"
-                       "点击星环小图标：执行对应功能<br>"
-                       "按住球体拖拽：移动，松手会弹一下并扬起灰尘<br>"
-                       "空闲时：小猫会自己散步、跳舞、玩球、打滚和眨眼<br>"
-                       "鼠标滚轮：调整透明度<br>"
-                       "右键：展开星环<br>"
-                       "托盘图标：显示 / 隐藏、退出</p>"));
+    const QString vcvars = vcvarsallPath();
+    if (vcvars.isEmpty()) {
+        qWarning() << "Cannot find vcvarsall.bat - no Visual Studio C++ tools installed";
+        return;
+    }
+    // cmd.exe has its own quoting rules: passing the already-quoted
+    // "\"<vcvars>\" x64" as one QStringList arg makes Qt escape the inner
+    // quotes into \"...\", which cmd treats literally and fails to launch.
+    // setNativeArguments() cannot be combined with startDetached(), so write a
+    // tiny wrapper .bat (path is a clean single argument) that just initializes
+    // the VC environment, and run it with `cmd /k` in a brand-new console.
+    const QString wrapper =
+        QDir::tempPath() + QStringLiteral("/floatingball_vsdevprompt.bat");
+    QFile bat(wrapper);
+    if (!bat.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        qWarning() << "Cannot write VS dev prompt wrapper:" << bat.errorString();
+        return;
+    }
+    const QString script = QStringLiteral("@echo off\r\ntitle Visual Studio Developer Command Prompt\r\ncall \"%1\" x64\r\n")
+                               .arg(vcvars);
+    bat.write(script.toLocal8Bit());
+    bat.close();
+
+#ifdef Q_OS_WIN
+    // QProcess::startDetached() inherits the parent's console, so under a
+    // debugger the prompt shows up inside the debug output pane instead of
+    // popping up its own window. CreateProcessW with CREATE_NEW_CONSOLE forces
+    // a fresh, standalone black console window. The raw command line avoids
+    // Qt's per-argument re-quoting entirely.
+    const QString commandLine = QStringLiteral("cmd.exe /k \"%1\"").arg(wrapper);
+    std::wstring buffer = commandLine.toStdWString();
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info = {};
+    if (!CreateProcessW(nullptr, buffer.data(), nullptr, nullptr, FALSE,
+                        CREATE_NEW_CONSOLE, nullptr, nullptr, &startup, &info)) {
+        qWarning() << "Failed to start VS developer command prompt, error"
+                   << GetLastError();
+        return;
+    }
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+#else
+    QProcess::startDetached(QStringLiteral("cmd.exe"),
+                            QStringList() << QStringLiteral("/k") << wrapper);
+#endif
 }
 
 void FloatingBall::quitApp()
@@ -407,6 +609,11 @@ void FloatingBall::openRadial()
         return;
     }
 
+    // Editing actions.json is picked up the next time the menu opens.
+    if (ActionCatalog::instance().reloadIfChanged()) {
+        syncActions();
+    }
+
     m_animation = BallAnimation::None;
     m_walkMoving = false;
     m_walkCarry = 0.0;
@@ -465,13 +672,14 @@ void FloatingBall::closeRadial()
 
 void FloatingBall::refreshActionRects()
 {
-    m_actionRects.resize(kActionCount);
+    const int count = m_actions.size();
+    m_actionRects.resize(count);
     const QPointF center = rect().center();
     const qreal orbit = qMin(rect().width(), rect().height()) * 0.32
                         * qMax(m_radialProgress, 0.001);
 
-    for (int i = 0; i < kActionCount; ++i) {
-        const qreal angle = -PI / 2.0 + m_spin + i * 2.0 * PI / kActionCount;
+    for (int i = 0; i < count; ++i) {
+        const qreal angle = -PI / 2.0 + m_spin + i * 2.0 * PI / qMax(count, 1);
         const QPointF pos(center.x() + qCos(angle) * orbit,
                           center.y() + qSin(angle) * orbit);
         m_actionRects[i] = QRectF(pos.x() - 22.0, pos.y() - 22.0, 44.0, 44.0);
@@ -490,36 +698,53 @@ int FloatingBall::actionAt(const QPointF &pos) const
 
 void FloatingBall::triggerAction(int index)
 {
-    if (index < 0 || index >= kActionCount) {
+    if (index < 0 || index >= m_actions.size()) {
         return;
     }
 
+    const ActionDef action = m_actions.at(index);
     closeRadial();
 
-    switch (index) {
-    case 0:  openExplorer(); break;
-    case 1:  openNotepad(); break;
-    case 2:  openCalculator(); break;
-    case 3:  openTaskManager(); break;
-    case 4:  showDesktop(); break;
-    case 5:  lockScreen(); break;
-    case 6:  toggleAlwaysOnTop(!m_alwaysOnTop); break;
-    case 7: {
-        const double levels[] = {0.40, 0.60, 0.80, 0.94, 1.00};
-        int next = 0;
-        for (int i = 0; i < 5; ++i) {
-            if (qFuzzyCompare(levels[i], m_opacity)) {
-                next = (i + 1) % 5;
-                break;
-            }
+    const QString id = action.id;
+    if (id == QLatin1String("explorer")) {
+        openExplorer();
+    } else if (id == QLatin1String("notepad")) {
+        openNotepad();
+    } else if (id == QLatin1String("calculator")) {
+        openCalculator();
+    } else if (id == QLatin1String("taskmanager")) {
+        openTaskManager();
+    } else if (id == QLatin1String("desktop")) {
+        showDesktop();
+    } else if (id == QLatin1String("lock")) {
+        lockScreen();
+    } else if (id == QLatin1String("alwaysOnTop")) {
+        toggleAlwaysOnTop(!m_alwaysOnTop);
+    } else if (id == QLatin1String("autostart")) {
+        setAutostartEnabled(!autostartEnabled());
+    } else if (id == QLatin1String("opacity")) {
+        if (qFuzzyCompare(m_opacity, 0.5)) {
+            setOpacityLevel(m_opacityBeforeDim);
+        } else {
+            m_opacityBeforeDim = m_opacity;
+            setOpacityLevel(0.5);
         }
-        setOpacityLevel(levels[next]);
-        break;
-    }
-    case 8:  resetPosition(); break;
-    case 9:  showAbout(); break;
-    case 10: quitApp(); break;
-    default: break;
+    } else if (id == QLatin1String("reset")) {
+        resetPosition();
+    } else if (id == QLatin1String("devcmd")) {
+        openDeveloperCommandPrompt();
+    } else if (id == QLatin1String("quit")) {
+        quitApp();
+    } else if (id == QLatin1String("perform")) {
+        playRandomAnimation();
+    } else if (id == QLatin1String("exec")) {
+        if (action.command.isEmpty()) {
+            qWarning() << "Radial action 'exec' has no command";
+        } else {
+            QProcess::startDetached(action.command, action.arguments);
+        }
+    } else {
+        qWarning() << "Unknown radial action id:" << id;
     }
 }
 
@@ -558,7 +783,8 @@ void FloatingBall::paintRadial(QPainter *painter)
 
     refreshActionRects();
 
-    for (int i = 0; i < kActionCount; ++i) {
+    for (int i = 0; i < m_actions.size(); ++i) {
+        const ActionDef &action = m_actions.at(i);
         const bool hovered = (i == m_hoveredAction);
         const qreal scale = m_radialProgress * (hovered ? 1.16 : 1.0);
         const qreal badgeRadius = 20.0 * scale;
@@ -574,12 +800,15 @@ void FloatingBall::paintRadial(QPainter *painter)
             painter->drawEllipse(pos, badgeRadius + 4.0, badgeRadius + 4.0);
         }
 
-        IconFactory::drawBadge(painter, i,
+        IconFactory::drawBadge(painter, action.icon,
                                QRectF(pos.x() - badgeRadius, pos.y() - badgeRadius,
                                       badgeRadius * 2.0, badgeRadius * 2.0));
 
-        // Small green dot marks the enabled "always on top" action.
-        if (i == 6 && m_alwaysOnTop) {
+        // Small green dot marks enabled toggle actions ("always on top" / startup).
+        const bool toggledOn =
+            (action.id == QLatin1String("alwaysOnTop") && m_alwaysOnTop) ||
+            (action.id == QLatin1String("autostart") && autostartEnabled());
+        if (toggledOn) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(QColor("#4CAF50"));
             painter->drawEllipse(QPointF(pos.x() + badgeRadius * 0.62,
@@ -905,7 +1134,11 @@ void FloatingBall::contextMenuEvent(QContextMenuEvent *event)
 void FloatingBall::wheelEvent(QWheelEvent *event)
 {
     const double step = event->angleDelta().y() > 0 ? 0.05 : -0.05;
+    const bool wasDimmed = qFuzzyCompare(m_opacity, 0.5);
     setOpacityLevel(m_opacity + step);
+    if (wasDimmed) {
+        m_opacityBeforeDim = m_opacity;
+    }
     spawnSparkles(1);
     event->accept();
 }

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 project(DesktopFloatingBall
     VERSION 1.0.0
-    DESCRIPTION "A desktop floating ball built with Qt 6.8.3"
+    DESCRIPTION "A desktop floating ball built with Qt6"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -15,14 +15,27 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Svg)
 
+# Locate windeployqt next to the Qt6 that CMake just found; no hardcoded path.
+if(WIN32)
+    get_target_property(_qt_qmake_executable Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(_qt_bin_dir "${_qt_qmake_executable}" DIRECTORY)
+    find_program(WINDEPLOYQT_EXECUTABLE
+        NAMES windeployqt.exe
+        HINTS "${_qt_bin_dir}" "${Qt6_DIR}/../../../bin"
+    )
+endif()
+
 qt_add_executable(FloatingBall WIN32
     main.cpp
     floatingball.h
     floatingball.cpp
     iconfactory.h
     iconfactory.cpp
+    actioncatalog.h
+    actioncatalog.cpp
 )
 
+target_include_directories(FloatingBall PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 target_link_libraries(FloatingBall PRIVATE Qt6::Widgets Qt6::Svg)
 
 if(WIN32)
@@ -37,6 +50,21 @@ add_custom_command(TARGET FloatingBall POST_BUILD
             "$<TARGET_FILE_DIR:FloatingBall>/resources"
     COMMENT "Copying resources/ next to the executable"
 )
+
+# Deploy only the Qt runtime matching the current build configuration next to
+# the executable, so it can run without Qt in PATH:
+#   Debug   -> windeployqt --debug   (Qt6Cored.dll, platforms/qwindowsd.dll, ...)
+#   Release -> windeployqt --release (Qt6Core.dll,  platforms/qwindows.dll, ...)
+if(WINDEPLOYQT_EXECUTABLE)
+    add_custom_command(TARGET FloatingBall POST_BUILD
+        COMMAND "${WINDEPLOYQT_EXECUTABLE}"
+                $<IF:$<CONFIG:Debug>,--debug,--release>
+                "$<TARGET_FILE:FloatingBall>"
+        COMMENT "Deploying Qt runtime with windeployqt ($<CONFIG>)"
+    )
+else()
+    message(WARNING "windeployqt.exe not found; Qt runtime will not be deployed automatically")
+endif()
 
 set_target_properties(FloatingBall PROPERTIES
     WIN32_EXECUTABLE TRUE
