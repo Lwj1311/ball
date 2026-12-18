@@ -136,6 +136,13 @@ private:
     QPoint m_lastGlobalMouse;
     QList<FxParticle> m_particles;
 
+    // Anchor ("home") spot: the idle position restored on startup and the
+    // centre of the small roaming range used by the walk animation.
+    QPoint m_homePos;
+    // Intro pop-in: the window springs from m_introOrigin to m_homePos.
+    QPoint m_introOrigin;
+    qint64 m_introStart = -1;
+
     QSize m_normalSize = QSize(108, 108);   // ball render size
     QSize m_windowSize = QSize(176, 176);   // idle window, extra room for ripples
     QSize m_expandedSize = QSize(300, 300);

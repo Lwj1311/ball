@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QIcon>
 #include <QList>
 #include <QPixmap>
 #include <QString>
@@ -58,6 +59,11 @@ class IconFactory
 public:
     // Opaque application/tray icon, built from the ball image.
     static QPixmap makeIcon(int size = 256);
+
+    // Tray-ready icon: the cat is cropped to its visible pixels and enlarged to
+    // fill the tray slot, with a pre-scaled pixmap for every size Windows asks
+    // for. Use this instead of makeIcon() for QSystemTrayIcon / setWindowIcon.
+    static QIcon makeTrayIcon();
 
     // Render one frame into an offscreen pixmap (also used for preview export).
     static QPixmap render(int size, const BallRenderState &state);

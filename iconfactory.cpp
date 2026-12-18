@@ -11,9 +11,11 @@
 #include <QPainterPath>
 #include <QPen>
 #include <QRadialGradient>
+#include <QRect>
 #include <QRectF>
 #include <QSvgRenderer>
 #include <QVector>
+#include <QtGlobal>
 #include <QtMath>
 
 #include <cmath>
@@ -446,11 +448,69 @@ QByteArray dibFrame(const QImage &source)
     block.append(QByteArray(maskStride * height, '\0'));
     return block;
 }
+
+// Bounding box of the pixels that are actually visible. The ball artwork has
+// generous transparent padding baked into it, which otherwise shrinks the cat
+// twice (once in the PNG, once in renderBall's 0.74 margin).
+QRect contentBounds(const QImage &source)
+{
+    const QImage image = source.convertToFormat(QImage::Format_ARGB32);
+    int minX = image.width();
+    int minY = image.height();
+    int maxX = -1;
+    int maxY = -1;
+    for (int y = 0; y < image.height(); ++y) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            if (qAlpha(row[x]) <= 16) {
+                continue;
+            }
+            minX = qMin(minX, x);
+            maxX = qMax(maxX, x);
+            minY = qMin(minY, y);
+            maxY = qMax(maxY, y);
+        }
+    }
+    if (maxX < 0) {
+        return QRect();
+    }
+    return QRect(minX, minY, maxX - minX + 1, maxY - minY + 1);
+}
 }
 
 QPixmap IconFactory::makeIcon(int size)
 {
     return render(size, BallRenderState());
+}
+
+QIcon IconFactory::makeTrayIcon()
+{
+    // Windows asks the tray for ~16 px (20 px on some DPI settings) and Qt
+    // scales whatever pixmap it is given. Cropping to the visible pixels at
+    // high resolution and publishing one pixmap per requested size keeps the
+    // cat as large and as sharp as the neighbouring tray icons.
+    constexpr int kRenderSize = 512;
+    constexpr double kFill = 0.90;   // share of the tray slot the cat occupies
+
+    const QPixmap big = render(kRenderSize, BallRenderState());
+    const QRect bounds = contentBounds(big.toImage());
+    const QPixmap art = bounds.isEmpty() ? big : big.copy(bounds);
+
+    QIcon icon;
+    static const QList<int> sizes = {16, 20, 24, 32, 40, 48, 64, 128, 256};
+    for (int size : sizes) {
+        QPixmap frame(size, size);
+        frame.fill(Qt::transparent);
+        const int inner = qMax(1, qRound(size * kFill));
+        const QPixmap scaled = art.scaled(inner, inner, Qt::KeepAspectRatio,
+                                          Qt::SmoothTransformation);
+        QPainter painter(&frame);
+        painter.drawPixmap(QPointF((size - scaled.width()) / 2.0,
+                                   (size - scaled.height()) / 2.0), scaled);
+        painter.end();
+        icon.addPixmap(frame);
+    }
+    return icon;
 }
 
 QPixmap IconFactory::render(int size, const BallRenderState &state)

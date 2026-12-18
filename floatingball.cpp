@@ -37,6 +37,10 @@ constexpr double PI = 3.14159265358979323846;
 // The window is wider than the ball so click ripples are not clipped; the
 // inset keeps the ball itself the same distance from the screen edge.
 constexpr int kEdgeInset = 14;
+// The cat may wander a little, but always stays near its home position.
+constexpr double kWalkRadius = 78.0;      // max horizontal roam from home
+constexpr double kWalkSpeed = 55.0;       // px per second
+constexpr double kIntroDuration = 0.85;   // seconds, pop-in on startup
 
 const QColor ink(43, 43, 58);
 
@@ -190,19 +194,34 @@ FloatingBall::FloatingBall(QWidget *parent)
     setAttribute(Qt::WA_TranslucentBackground, true);
     setFixedSize(m_windowSize);
     setMouseTracking(true);
-    setWindowIcon(IconFactory::makeIcon(64));
+    setWindowIcon(IconFactory::makeTrayIcon());
 
     syncActions();
 
     loadState();
     m_opacityBeforeDim = m_opacity;
     setWindowOpacity(m_opacity);
+    m_homePos = pos();
+
+    // Pop in from just below the home spot so startup never looks frozen.
+    QScreen *introScreen = QGuiApplication::primaryScreen();
+    const QRect introArea = introScreen ? introScreen->availableGeometry()
+                                        : QRect(0, 0, 1920, 1080);
+    m_introOrigin = m_homePos + QPoint(0, 96);
+    if (m_introOrigin.y() + height() > introArea.bottom()) {
+        m_introOrigin.setY(qMax(introArea.top(), m_homePos.y() - 96));
+    }
+    move(m_introOrigin);
 
     buildTray();
 
     m_elapsed.start();
-    m_nextAnimationAt = 3500;
-    m_nextBlinkAt = 2200;
+    m_introStart = m_elapsed.elapsed();
+    m_bounceVel = -95.0;
+    m_squash = 0.14;
+    spawnSparkles(8);
+    m_nextAnimationAt = 1600;
+    m_nextBlinkAt = 900;
     m_timer.setInterval(16);
     connect(&m_timer, &QTimer::timeout, this, &FloatingBall::animate);
     m_timer.start();
@@ -233,7 +252,18 @@ void FloatingBall::loadState()
 
 void FloatingBall::saveState()
 {
-    m_settings.setValue("geometry", saveGeometry());
+    if (!m_radialOpen) {
+        // Persist the home spot, not a transient walk position.
+        const QPoint current = pos();
+        const bool shifted = (current != m_homePos);
+        if (shifted) {
+            move(m_homePos);
+        }
+        m_settings.setValue("geometry", saveGeometry());
+        if (shifted) {
+            move(current);
+        }
+    }
     m_settings.setValue("general/opacity", m_opacity);
     m_settings.setValue("general/alwaysOnTop", m_alwaysOnTop);
     m_settings.sync();
@@ -245,7 +275,7 @@ void FloatingBall::buildTray()
         return;
     }
 
-    m_tray = new QSystemTrayIcon(IconFactory::makeIcon(64), this);
+    m_tray = new QSystemTrayIcon(IconFactory::makeTrayIcon(), this);
 
     QMenu *trayMenu = new QMenu();
     QAction *toggle = trayMenu->addAction(QStringLiteral("显示 / 隐藏悬浮球"));
@@ -375,12 +405,14 @@ void FloatingBall::lockScreen()
 void FloatingBall::resetPosition()
 {
     const QRect available = QGuiApplication::primaryScreen()->availableGeometry();
+    const QPoint target(available.right() - width() - kEdgeInset,
+                        available.top() + 110);
+    m_homePos = target;
     QPropertyAnimation *animation = new QPropertyAnimation(this, "pos");
     animation->setDuration(320);
     animation->setEasingCurve(QEasingCurve::OutBack);
     animation->setStartValue(pos());
-    animation->setEndValue(QPoint(available.right() - width() - kEdgeInset,
-                                  available.top() + 110));
+    animation->setEndValue(target);
     animation->start(QAbstractAnimation::DeleteWhenStopped);
     addRipple();
 }
@@ -489,8 +521,9 @@ void FloatingBall::startAnimation(BallAnimation animation)
     m_walkCarry = 0.0;
 
     if (animation == BallAnimation::Walk) {
-        // Walk for real: move the window along the screen instead of waddling
-        // in place. Pick whichever side has more free space.
+        // Wander only inside a small radius around home: head back once we
+        // have drifted, otherwise pick a random direction. This keeps the
+        // cat near its initial spot instead of piling up in one direction.
         QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
         if (!screen) {
             screen = QGuiApplication::primaryScreen();
@@ -498,24 +531,36 @@ void FloatingBall::startAnimation(BallAnimation animation)
         const QRect available = screen ? screen->availableGeometry()
                                        : QRect(0, 0, 1920, 1080);
         const QRect current = frameGeometry();
+        const double offset = double(current.left() - m_homePos.x());
+        int dir;
+        if (offset > 12.0) {
+            dir = -1;
+        } else if (offset < -12.0) {
+            dir = 1;
+        } else {
+            dir = QRandomGenerator::global()->bounded(2) == 0 ? -1 : 1;
+        }
         const int leftSpace = current.left() - available.left();
         const int rightSpace = available.right() - current.right();
-        int dir = leftSpace >= rightSpace ? -1 : 1;
-        if ((dir < 0 && leftSpace < 24) || (dir > 0 && rightSpace < 24)) {
+        if ((dir < 0 && leftSpace < 16) || (dir > 0 && rightSpace < 16)) {
             dir = -dir;
         }
         m_walkDir = double(dir);
-        const int space = dir < 0 ? leftSpace : rightSpace;
-        if (space < 24) {
-            // No room on the screen edge: just waddle in place.
+
+        // Room left inside the roaming radius, and inside the screen.
+        const double radiusRoom = dir < 0 ? (kWalkRadius + offset)
+                                          : (kWalkRadius - offset);
+        const double screenRoom = double(dir < 0 ? leftSpace : rightSpace) - 8.0;
+        const double allowed = qMin(radiusRoom, screenRoom);
+        if (allowed < 20.0) {
+            // At the edge of the roaming area: just waddle in place.
             m_walkMoving = false;
             m_animDuration = 1.8;
         } else {
-            const double speed = 55.0;    // px per second
-            const double want = 120.0 + QRandomGenerator::global()->bounded(110);
-            const double dist = qMin(want, double(space - 4));
+            const double want = 35.0 + QRandomGenerator::global()->bounded(45);
+            const double dist = qMin(want, allowed);
             m_walkMoving = true;
-            m_animDuration = qBound(1.6, dist / speed, 3.6);
+            m_animDuration = qBound(1.2, dist / kWalkSpeed, 2.4);
         }
     }
 }
@@ -628,6 +673,8 @@ void FloatingBall::snapToEdge()
         y = available.bottom() - current.height() - margin;
     }
 
+    // A deliberate drag (or its edge snap) redefines the home spot.
+    m_homePos = QPoint(x, y);
     if (x == current.left() && y == current.top()) {
         return;
     }
@@ -656,6 +703,11 @@ void FloatingBall::openRadial()
     m_animation = BallAnimation::None;
     m_walkMoving = false;
     m_walkCarry = 0.0;
+    // Settle the intro before expanding, so m_savedCenter is the home spot.
+    if (m_introStart >= 0) {
+        move(m_homePos);
+        m_introStart = -1;
+    }
     m_savedCenter = frameGeometry().center();
 
     // Keep the whole orbit on screen when the ball is near an edge.
@@ -800,14 +852,50 @@ void FloatingBall::paintRadial(QPainter *painter)
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    // Faint dashed orbit.
+    // Orbit line. Previously this was a plain static DashLine ellipse; now the
+    // dashes drift along the ring and a warm "comet" circles it, so the arc
+    // that strings the badges together is animated as well. Badge rotation
+    // (m_spin) and the twinkling stars below are independent of this phase.
+    const qreal reveal = qBound(0.0, m_radialProgress, 1.0);
+    const double breathe = 0.5 + 0.5 * qSin(phase * 1.7);
+
     painter->save();
-    painter->setPen(QPen(QColor(ink.red(), ink.green(), ink.blue(), 72),
-                         1.2, Qt::DashLine));
+    QPen orbitPen(QColor(ink.red(), ink.green(), ink.blue(),
+                         qRound((72 + 30 * breathe) * reveal)),
+                  1.3, Qt::SolidLine, Qt::RoundCap);
+    orbitPen.setDashPattern(QList<qreal>{4.0, 7.0});
+    orbitPen.setDashOffset(-phase * 55.0);   // dashes travel clockwise
+    painter->setPen(orbitPen);
     painter->setBrush(Qt::NoBrush);
     painter->drawEllipse(center, orbit, orbit);
+    painter->restore();
+
+    // The badge ring covers ~85% of the dashed ellipse, so a comet of light
+    // travels just OUTSIDE it: that is where the animation stays visible
+    // instead of being hidden behind the icons.
+    const qreal glowOrbit = orbit * 1.16;
+    const qreal head = -PI / 2.0 + phase * 1.0;
+    const QRectF ring(center.x() - glowOrbit, center.y() - glowOrbit,
+                      glowOrbit * 2.0, glowOrbit * 2.0);
+    painter->save();
+    painter->setPen(QPen(QColor(255, 168, 86, qRound(200 * reveal)), 2.4,
+                         Qt::SolidLine, Qt::RoundCap));
+    // Qt angles are counter-clockwise in 1/16 degree; -head converts our
+    // screen-space angle and a positive span draws the trail behind the head.
+    painter->drawArc(ring, qRound(-qRadiansToDegrees(head) * 16.0),
+                     qRound(38.0 * 16.0));
+    painter->setPen(Qt::NoPen);
+    for (int k = 3; k >= 0; --k) {
+        const qreal a = head - k * 0.055;
+        const qreal r = 3.2 - k * 0.6;
+        painter->setBrush(QColor(255, 176, 96, qRound((235 - k * 58) * reveal)));
+        painter->drawEllipse(QPointF(center.x() + qCos(a) * glowOrbit,
+                                     center.y() + qSin(a) * glowOrbit), r, r);
+    }
+    painter->restore();
 
     // Tiny twinkling stars around the orbit.
+    painter->save();
     painter->setPen(Qt::NoPen);
     for (int i = 0; i < 30; ++i) {
         const qreal angle = i * 2.0 * PI / 30.0 + phase * 0.08;
@@ -865,30 +953,57 @@ void FloatingBall::animate()
     const qreal delta = qBound(0.0, (now - m_lastTick) / 1000.0, 0.1);
     m_lastTick = now;
 
+    // Startup pop-in: spring from just below home with a small overshoot.
+    // Any interaction cancels it immediately so the ball never fights the user.
+    if (m_introStart >= 0) {
+        if (m_dragging || m_radialOpen) {
+            move(m_homePos);
+            m_introStart = -1;
+        } else {
+            const double t = qMin(1.0, (now - m_introStart) / 1000.0 / kIntroDuration);
+            // easeOutBack, gives a gentle overshoot before settling.
+            constexpr double c1 = 1.70158;
+            constexpr double c3 = c1 + 1.0;
+            const double u = t - 1.0;
+            const double e = 1.0 + c3 * u * u * u + c1 * u * u;
+            const QPointF next = QPointF(m_introOrigin)
+                                 + (QPointF(m_homePos) - QPointF(m_introOrigin)) * e;
+            move(next.toPoint());
+            if (t >= 1.0) {
+                move(m_homePos);
+                m_introStart = -1;
+                m_bounceVel = -55.0;
+                spawnSparkles(4);
+            }
+        }
+    }
+
     // A real walk nudges the whole window along the screen instead of waddling
     // in place; stop at the screen edge.
     if (m_animation == BallAnimation::Walk && m_walkMoving
-        && !m_radialOpen && !m_dragging) {
+        && !m_radialOpen && !m_dragging && m_introStart < 0) {
         QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
         if (!screen) {
             screen = QGuiApplication::primaryScreen();
         }
         if (screen) {
             const QRect available = screen->availableGeometry();
-            m_walkCarry += m_walkDir * 55.0 * delta;
+            m_walkCarry += m_walkDir * kWalkSpeed * delta;
             const int step = int(m_walkCarry);
             if (step != 0) {
                 m_walkCarry -= step;
                 QPoint next = pos();
                 next.setX(next.x() + step);
-                const int minX = available.left();
-                const int maxX = available.right() - width();
+                // Hard limits: the roaming radius around home AND the screen.
+                const int minX = qMax(available.left(),
+                                      int(m_homePos.x() - kWalkRadius));
+                const int maxX = qMin(available.right() - width(),
+                                      int(m_homePos.x() + kWalkRadius));
                 if (next.x() <= minX || next.x() >= maxX) {
                     next.setX(qBound(minX, next.x(), maxX));
                     move(next);
                     m_animation = BallAnimation::None;
                     m_walkMoving = false;
-                    saveState();
                 } else {
                     move(next);
                 }
@@ -901,9 +1016,7 @@ void FloatingBall::animate()
     if (m_animation != BallAnimation::None) {
         const double seconds = (now - m_animationStart) / 1000.0;
         if (m_radialOpen || m_dragging || seconds >= m_animDuration) {
-            if (m_walkMoving) {
-                saveState();
-            }
+            // A walk is only a temporary wander; never persist its position.
             m_animation = BallAnimation::None;
             m_walkMoving = false;
             if (m_nextAnimationAt <= now) {
