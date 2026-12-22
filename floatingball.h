@@ -2,6 +2,7 @@
 
 #include "actioncatalog.h"
 #include "iconfactory.h"
+#include "physics.h"
 
 #include <QElapsedTimer>
 #include <QList>
@@ -79,6 +80,9 @@ private:
     void addRipple();
     void playRandomAnimation();
     void startAnimation(BallAnimation animation);
+    // Throw / flight physics.
+    QPoint bodyOffset() const;
+    void startFlight(const QPointF &velocity);
 
     // Interactive feedback particles.
     void spawnHearts(int count);
@@ -151,9 +155,26 @@ private:
     double m_bounceY = 0.0;
     double m_bounceVel = 0.0;
     double m_squash = 0.0;
-    double m_squashVel = 0.0;
+    qint64 m_squashStart = -1;      // start time of the curve-driven squash, -1 = idle
+    double m_squashDepth = BallPhysics::kSquashHeavyDepth;
     QPoint m_lastGlobalMouse;
     QList<FxParticle> m_particles;
+
+    // Throw physics (ported from dsh-pet): drag trail -> release velocity ->
+    // airborne flight with gravity, wall bounces and body tilt.
+    BallPhysics::Params m_physics;
+    BallPhysics::BodyState m_flight;          // body-box coordinates while m_flying
+    BallPhysics::Space m_space;               // rebuilt on every throw (picks up hot-plugged screens)
+    QVector<BallPhysics::DragSample> m_dragTrail;
+    QPointF m_dragTarget;                     // window top-left target while drag-springing
+    QPointF m_dragFollowPos;
+    double m_dragFollowVelX = 0.0;
+    double m_dragFollowVelY = 0.0;
+    bool m_flying = false;
+    int m_flightLockScreen = -1;              // < 0 = allowed to cross screens
+    bool m_wasOnFloor = false;
+    double m_tiltDeg = 0.0;
+    double m_airborne = 0.0;
 
     // Anchor ("home") spot: the idle position restored on startup and the
     // centre of the small roaming range used by the walk animation.

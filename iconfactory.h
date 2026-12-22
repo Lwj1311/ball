@@ -66,6 +66,8 @@ struct BallRenderState
     double dragVX = 0.0;           // -1..1 smoothed horizontal drag velocity
     double bounceY = 0.0;          // extra vertical offset (spring bounce)
     double squash = 0.0;           // + squash (flatten), - stretch
+    double tiltDeg = 0.0;          // body tilt in degrees (flight follows velocity)
+    double airborne = 0.0;         // 0..1, fades the ground shadow while flying
 
     QList<FxParticle> particles;
 };

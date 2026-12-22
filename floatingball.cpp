@@ -232,7 +232,8 @@ FloatingBall::FloatingBall(QWidget *parent)
     m_elapsed.start();
     m_introStart = m_elapsed.elapsed();
     m_bounceVel = -95.0;
-    m_squash = 0.14;
+    m_squashStart = m_elapsed.elapsed();
+    m_squashDepth = BallPhysics::kSquashHeavyDepth;
     spawnSparkles(8);
     m_nextAnimationAt = 1600;
     m_nextBlinkAt = 900;
@@ -641,7 +642,7 @@ void FloatingBall::startAnimation(BallAnimation animation)
 
 void FloatingBall::playRandomAnimation()
 {
-    if (m_dragging || m_radialOpen) {
+    if (m_dragging || m_radialOpen || m_flying) {
         return;
     }
     const BallAnimation kinds[] = {
@@ -719,12 +720,63 @@ void FloatingBall::addRipple()
     }
 }
 
+// Offset from the window's top-left to the ball body's top-left. The idle
+// window is larger than the ball so ripples and squash have room, and the
+// physics layer works on the body box so the ball touches the screen edge.
+QPoint FloatingBall::bodyOffset() const
+{
+    return QPoint((m_windowSize.width() - m_normalSize.width()) / 2,
+                  (m_windowSize.height() - m_normalSize.height()) / 2);
+}
+
+void FloatingBall::startFlight(const QPointF &velocity)
+{
+    // Build the multi-screen space fresh on every throw so monitor hot-plugging
+    // and resolution changes are picked up without a change listener.
+    QVector<QRectF> areas;
+    QVector<QRectF> panels;
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    areas.reserve(screens.size());
+    panels.reserve(screens.size());
+    for (QScreen *screen : screens) {
+        if (!screen) {
+            continue;
+        }
+        areas.append(screen->availableGeometry());
+        panels.append(screen->geometry());
+    }
+    const QSizeF body(m_normalSize.width(), m_normalSize.height());
+    m_space = BallPhysics::makeSpace(areas, panels, body);
+
+    const QPointF bodyTopLeft = QPointF(pos()) + QPointF(bodyOffset());
+    m_flight.x = bodyTopLeft.x();
+    m_flight.y = bodyTopLeft.y();
+    m_flight.vx = velocity.x();
+    m_flight.vy = velocity.y();
+    m_flying = true;
+    m_wasOnFloor = false;
+    m_flightLockScreen = -1;   // allow throwing across monitors
+    m_strollCarry = 0.0;
+    m_animation = BallAnimation::None;
+    m_dragTrail.clear();
+    m_dragTarget = QPointF(pos());
+    m_windowSettling = false;
+}
+
 // ---------- Radial starfield menu ----------
 
 void FloatingBall::openRadial()
 {
     if (m_radialOpen || !isVisible()) {
         return;
+    }
+
+    // Opening the menu while the ball is still flying parks it where it is.
+    if (m_flying) {
+        m_flying = false;
+        m_wasOnFloor = false;
+        m_homePos = pos();
+        m_strollCarry = 0.0;
     }
 
     // Editing actions.json is picked up the next time the menu opens.
@@ -1008,7 +1060,7 @@ void FloatingBall::paintRadial(QPainter *painter)
 void FloatingBall::animate()
 {
     const qint64 now = m_elapsed.elapsed();
-    const qreal delta = qBound(0.0, (now - m_lastTick) / 1000.0, 0.1);
+    const qreal delta = qBound(0.0, (now - m_lastTick) / 1000.0, BallPhysics::kMaxStepDt);
     m_lastTick = now;
 
     // Startup pop-in: spring from just below home with a small overshoot.
@@ -1049,11 +1101,70 @@ void FloatingBall::animate()
         }
     }
 
+    // Drag follow spring: the window chases the pointer target through an
+    // overdamped spring instead of sticking rigidly, which gives the grab a
+    // soft, weighty feel. Kept separate from the pointer events so the window
+    // keeps settling between them.
+    if (m_dragging && m_moved && m_physics.dragSpring) {
+        const double springDt = qMin(delta, 1.0 / 30.0);
+        if (springDt > 0.0) {
+            m_dragFollowVelX = BallPhysics::springStep(m_dragFollowVelX, m_dragFollowPos.x(),
+                                                       m_dragTarget.x(), springDt,
+                                                       m_physics.throwPower);
+            m_dragFollowVelY = BallPhysics::springStep(m_dragFollowVelY, m_dragFollowPos.y(),
+                                                       m_dragTarget.y(), springDt,
+                                                       m_physics.throwPower);
+            m_dragFollowPos += QPointF(m_dragFollowVelX, m_dragFollowVelY) * springDt;
+            move(qRound(m_dragFollowPos.x()), qRound(m_dragFollowPos.y()));
+        }
+    }
+
+    // Airborne flight after a throw: gravity, bounces, body tilt and a squash
+    // on every landing. The body box is tracked in doubles and only rounded
+    // when handed to move(), so slow rolls never accumulate rounding drift.
+    if (m_flying) {
+        const double impactVy = m_flight.vy;
+        const BallPhysics::StepResult step = BallPhysics::throwFrameRegion(
+            m_flight, delta, m_space, m_physics, m_flightLockScreen);
+        m_flight = step.state;
+        const QPoint offset = bodyOffset();
+        move(qRound(m_flight.x) - offset.x(), qRound(m_flight.y) - offset.y());
+        if (m_physics.flightTilt) {
+            m_tiltDeg = BallPhysics::flightTiltDeg(m_flight.vx, m_flight.vy);
+        }
+        const bool onFloor = step.contacts.contains(BallPhysics::Edge::Floor);
+        if (onFloor && !m_wasOnFloor) {
+            // Touchdown: squash depth from the impact speed, plus a small dust
+            // kick; hard slams add sparkles as well.
+            m_squashStart = now;
+            m_squashDepth = BallPhysics::landingSquash(impactVy);
+            spawnDust(6);
+            if (step.hit && BallPhysics::impactReady(step.hit->speed)) {
+                spawnSparkles(4);
+            }
+        }
+        m_wasOnFloor = onFloor;
+        if (step.atRest) {
+            m_flying = false;
+            m_homePos = pos();
+            m_strollCarry = 0.0;
+            m_strollPauseUntil = now + 350;
+            m_nextAnimationAt = now + 3500 + QRandomGenerator::global()->bounded(4500);
+            saveState();
+        }
+    } else if (m_tiltDeg != 0.0) {
+        // Settled: ease the body back upright (the flight itself is strict).
+        m_tiltDeg = BallPhysics::easeTiltDeg(m_tiltDeg, 0.0, delta);
+        if (qAbs(m_tiltDeg) < 0.05) {
+            m_tiltDeg = 0.0;
+        }
+    }
+
     // Idle stroll: the cat keeps drifting left/right around its home spot.
     // Hard-limited to kWalkRadius (and the screen), so it never wanders far,
     // and it turns around at the edge. Runs independently of the one-shot
     // performances so the horizontal movement is always there.
-    if (!m_radialOpen && !m_dragging && m_introStart < 0 && !m_windowSettling
+    if (!m_radialOpen && !m_dragging && !m_flying && m_introStart < 0 && !m_windowSettling
         && now >= m_strollPauseUntil) {
         QScreen *screen = QGuiApplication::screenAt(frameGeometry().center());
         if (!screen) {
@@ -1094,7 +1205,7 @@ void FloatingBall::animate()
     if (m_animation != BallAnimation::None) {
         const double seconds = (now - m_animationStart) / 1000.0;
         const bool greeting = (m_animation == BallAnimation::Greet);
-        if ((m_radialOpen && !greeting) || m_dragging
+        if ((m_radialOpen && !greeting) || m_dragging || m_flying
             || seconds >= m_animDuration) {
             // Performances are transient; the idle stroll keeps running.
             m_animation = BallAnimation::None;
@@ -1103,7 +1214,7 @@ void FloatingBall::animate()
                     now + 3500 + QRandomGenerator::global()->bounded(4500);
             }
         }
-    } else if (!m_radialOpen && !m_dragging && now >= m_nextAnimationAt) {
+    } else if (!m_radialOpen && !m_dragging && !m_flying && now >= m_nextAnimationAt) {
         playRandomAnimation();
     }
 
@@ -1148,11 +1259,25 @@ void FloatingBall::animate()
     m_dragVX += (m_dragVXTarget - m_dragVX) * 0.25;
     m_dragVXTarget *= 0.82;
 
-    // Springy bounce and squash so landings / clicks feel bouncy.
+    // Springy hop bounce; the landing squash is driven by the Q-elastic curve
+    // below instead of a free spring so its depth follows the impact speed.
     m_bounceVel += (-170.0 * m_bounceY - 11.0 * m_bounceVel) * delta;
     m_bounceY += m_bounceVel * delta;
-    m_squashVel += (-200.0 * m_squash - 14.0 * m_squashVel) * delta;
-    m_squash += m_squashVel * delta;
+
+    // Curve-driven squash: 220 ms, ease-in compression then an eased rebound
+    // with a ~4% overshoot (negative squash = stretch).
+    if (m_squashStart >= 0) {
+        const double u = double(now - m_squashStart) / BallPhysics::kSquashDurationMs;
+        if (u >= 1.0) {
+            m_squash = 0.0;
+            m_squashStart = -1;
+        } else {
+            m_squash = 1.0 - BallPhysics::squashScale(u, m_squashDepth);
+        }
+    }
+
+    // Fades the ground shadow while the ball is airborne.
+    m_airborne += ((m_flying ? 1.0 : 0.0) - m_airborne) * 0.25;
 
     // Update interactive particles.
     for (int i = m_particles.size() - 1; i >= 0; --i) {
@@ -1234,7 +1359,7 @@ void FloatingBall::animate()
         m_walkDir = dx > 0 ? 1.0 : -1.0;
     }
     const bool movingHorizontally =
-        !m_radialOpen && (now - m_lastHorizontalMoveAt) < 160;
+        !m_radialOpen && !m_flying && (now - m_lastHorizontalMoveAt) < 160;
     const double walkTarget = movingHorizontally ? 1.0 : 0.0;
     m_walkBlend += (walkTarget - m_walkBlend)
                    * qBound(0.0, delta * 14.0, 1.0);
@@ -1276,6 +1401,8 @@ void FloatingBall::paintEvent(QPaintEvent *event)
     state.dragVX = m_dragVX;
     state.bounceY = m_bounceY;
     state.squash = m_squash;
+    state.tiltDeg = m_tiltDeg;
+    state.airborne = m_airborne;
     state.particles = m_particles;
 
     const qint64 blinkDt = now - m_blinkStart;
@@ -1317,16 +1444,31 @@ void FloatingBall::mousePressEvent(QMouseEvent *event)
     }
 
     if (event->button() == Qt::LeftButton) {
+        if (m_flying) {
+            // Catching the ball in mid-air: stop the flight at its current
+            // spot and continue as an ordinary drag from where it was grabbed.
+            m_flying = false;
+            m_wasOnFloor = false;
+        }
         m_closeOnlyPress = closedRadial;
         m_animation = BallAnimation::None;
         m_strollCarry = 0.0;
         m_dragging = true;
         m_moved = false;
-        m_pressGlobal = event->globalPosition().toPoint();
+        const QPointF pressGlobalF = event->globalPosition();
+        m_pressGlobal = pressGlobalF.toPoint();
         m_lastGlobalMouse = m_pressGlobal;
         m_dragOffset = m_pressGlobal - frameGeometry().topLeft();
         m_dragVXTarget = 0.0;
         m_pressedTarget = 1.0;
+        // Drag trail for release-velocity estimation, and spring-follow state.
+        m_dragTrail.clear();
+        m_dragTrail.append(BallPhysics::DragSample{
+            double(m_elapsed.elapsed()), pressGlobalF.x(), pressGlobalF.y()});
+        m_dragTarget = QPointF(pos());
+        m_dragFollowPos = QPointF(pos());
+        m_dragFollowVelX = 0.0;
+        m_dragFollowVelY = 0.0;
         event->accept();
     }
 }
@@ -1347,21 +1489,39 @@ void FloatingBall::mouseMoveEvent(QMouseEvent *event)
         return;
     }
 
-    const QPoint global = event->globalPosition().toPoint();
+    const QPointF globalF = event->globalPosition();
+    const QPoint global = globalF.toPoint();
     const QPoint mouseDelta = global - m_lastGlobalMouse;
     m_lastGlobalMouse = global;
     const double targetVX = qBound(-1.0, mouseDelta.x() / 16.0, 1.0);
     m_dragVXTarget += (targetVX - m_dragVXTarget) * 0.55;
     if ((global - m_pressGlobal).manhattanLength() > 6) {
+        if (!m_moved) {
+            m_dragFollowPos = QPointF(pos());
+            m_dragFollowVelX = 0.0;
+            m_dragFollowVelY = 0.0;
+        }
         m_moved = true;
         // A real drag takes over: cancel any pending expand/collapse glide.
         m_windowSettling = false;
     }
 
+    // Record the pointer trail (screen coordinates) for the release estimate.
+    const double nowMs = double(m_elapsed.elapsed());
+    m_dragTrail.append(BallPhysics::DragSample{nowMs, globalF.x(), globalF.y()});
+    m_dragTrail = BallPhysics::trimTrail(m_dragTrail, nowMs);
+    // Spring-follow target = pointer minus the grab offset (window top-left).
+    m_dragTarget = globalF - QPointF(m_dragOffset);
+
     // Follow the cursor freely: no clamping to the screen edge or to the
-    // previous anchor. Since the cursor stays inside the grabbed window the
-    // ball can never be dragged completely out of the desktop.
-    move(global - m_dragOffset);
+    // previous anchor. Since the pointer stays grabbed the ball can never be
+    // dragged completely out of the desktop. With the spring enabled the
+    // window chases m_dragTarget from animate(); before the drag threshold it
+    // still sticks rigidly so a plain press feels immediate.
+    if (!m_physics.dragSpring || !m_moved) {
+        move(global - m_dragOffset);
+        m_dragFollowPos = QPointF(pos());
+    }
 }
 
 void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
@@ -1391,8 +1551,10 @@ void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
 
     if (!m_moved) {
         if (!m_closeOnlyPress) {
-            // A little pat on the head: bouncy hop, hearts and sparkles.
+            // A little pat on the head: bouncy hop, squash, hearts and sparkles.
             m_bounceVel = -78.0;
+            m_squashStart = m_elapsed.elapsed();
+            m_squashDepth = BallPhysics::kSquashHeavyDepth;
             spawnPetBurst();
             openRadial();
             // Happy click reaction: blink, wave a paw and flap the wings while
@@ -1400,15 +1562,31 @@ void FloatingBall::mouseReleaseEvent(QMouseEvent *event)
             // first, so start it afterwards.
             startAnimation(BallAnimation::Greet);
         }
+        m_dragTrail.clear();
     } else {
-        // Landing: squash (the spring rebounds) and kick up some dust.
-        m_squash = 0.18;
+        // A quick flick throws the ball: estimate the release velocity from
+        // the pointer trail and hand over to the flight physics. A slow drag
+        // or a pause before releasing is a gentle drop instead.
+        const qint64 releaseNow = m_elapsed.elapsed();
+        const auto velocity = BallPhysics::estimateReleaseVelocity(
+            m_dragTrail, double(releaseNow), m_physics);
+        if (velocity) {
+            startFlight(*velocity);
+            m_closeOnlyPress = false;
+            event->accept();
+            // The drop spot is saved once the ball comes to rest in animate().
+            return;
+        }
+        // Landing: squash (driven by the curve) and kick up some dust.
+        m_squashStart = releaseNow;
+        m_squashDepth = BallPhysics::landingSquash(0.0);
         spawnDust(6);
+        m_dragTrail.clear();
         // The drop spot becomes the new home anchor for the idle stroll.
         // No edge snapping: the ball stays exactly where it was released.
         m_homePos = pos();
         m_strollCarry = 0.0;
-        m_strollPauseUntil = m_elapsed.elapsed() + 350;
+        m_strollPauseUntil = releaseNow + 350;
     }
     m_closeOnlyPress = false;
     saveState();
@@ -1437,7 +1615,7 @@ void FloatingBall::enterEvent(QEnterEvent *event)
     Q_UNUSED(event);
     m_hoverTarget = 1.0;
     // Friendly little hop and some sparkles when the pointer comes near.
-    if (!m_radialOpen && !m_dragging) {
+    if (!m_radialOpen && !m_dragging && !m_flying) {
         m_bounceVel = -55.0;
         spawnSparkles(3);
     }

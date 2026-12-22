@@ -14,6 +14,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Svg)
+find_package(Qt6 QUIET COMPONENTS Test)
 
 # Locate windeployqt next to the Qt6 that CMake just found; no hardcoded path.
 if(WIN32)
@@ -35,6 +36,8 @@ qt_add_executable(FloatingBall WIN32
     iconfactory.cpp
     actioncatalog.h
     actioncatalog.cpp
+    physics.h
+    physics.cpp
 )
 
 target_include_directories(FloatingBall PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
@@ -72,3 +75,21 @@ set_target_properties(FloatingBall PROPERTIES
     WIN32_EXECUTABLE TRUE
     OUTPUT_NAME "FloatingBall"
 )
+
+# 物理层单测（只用 Qt Core + Qt Test，不依赖 Widgets）：ctest --test-dir build -C Debug
+if(TARGET Qt6::Test)
+    enable_testing()
+    add_executable(PhysicsTests
+        physics_test.cpp
+        physics.h
+        physics.cpp
+    )
+    target_link_libraries(PhysicsTests PRIVATE Qt6::Core Qt6::Test)
+    set_target_properties(PhysicsTests PROPERTIES
+        OUTPUT_NAME "PhysicsTests"
+        WIN32_EXECUTABLE FALSE
+    )
+    add_test(NAME PhysicsTests COMMAND PhysicsTests)
+else()
+    message(WARNING "Qt6::Test not found; physics unit tests will not be built")
+endif()

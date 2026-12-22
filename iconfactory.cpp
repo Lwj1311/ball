@@ -854,6 +854,9 @@ BallPose poseFromState(const BallRenderState &state)
     pose.offsetX += 2.8 * state.lookX;
     pose.offsetY += 1.4 * state.lookY;
 
+    // Flight tilt: while thrown the whole body leans toward its velocity vector.
+    pose.angle += state.tiltDeg;
+
     // Being dragged: stretch upward and tilt with horizontal velocity.
     if (state.lift > 0.001) {
         pose.scaleY *= 1.0 + 0.07 * state.lift;
@@ -944,10 +947,12 @@ BallPose poseFromState(const BallRenderState &state)
         break;
     }
 
-    // Shadow shrinks / fades when the cat is lifted off the ground.
+    // Shadow shrinks / fades when the cat is lifted off the ground, and fades
+    // out completely while it is flying through the air after a throw.
     const qreal liftGap = qMax(0.0, -pose.offsetY);
     pose.shadowScale = qBound(0.45, 1.0 - liftGap / 60.0, 1.0)
-                       * (1.0 - 0.45 * state.lift);
+                       * (1.0 - 0.45 * state.lift)
+                       * qBound(0.0, 1.0 - 0.85 * state.airborne, 1.0);
     return pose;
 }
 
